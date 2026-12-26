@@ -94,6 +94,57 @@ private func snapshot(view: NSView, _ name: String) throws {
     NSApplication.shared.appearance = nil
 }
 
+// Switching the protection replaces the window. The controls that the web page put into the toolbar have to
+// arrive in the new window, and still reach the page.
+@MainActor
+@Test func webWindowKeepsItsToolbarWhenTheWindowIsReplaced() throws {
+    let pane = makePane(WebTool.self, size: NSSize(width: 860, height: 480))
+    defer { pane.pane.window.orderOut(nil) }
+    let web = try #require(pane.tool as? WebTool)
+    let wanted = ["offair.navigation", "offair.reload", "offair.address"].map { NSToolbarItem.Identifier($0) }
+
+    func items(of window: NSWindow) throws -> [NSToolbarItem] {
+        let toolbar = try #require(window.toolbar)
+        let found = wanted.compactMap { id in toolbar.items.first { $0.itemIdentifier == id } }
+        #expect(found.count == wanted.count, "navigation, reload and the address field are in the toolbar")
+        return found
+    }
+
+    let first = pane.pane.window
+    _ = try items(of: first)
+
+    pane.setProtected(false)
+    settle()
+    let second = pane.pane.window
+    #expect(second !== first, "the window was replaced")
+    #expect(!second.isHiddenFromScreenSharing)
+    var found = try items(of: second)
+    var address = try #require(found[2].view as? AddressBar)
+    #expect(address.window === second, "the address field moved into the new window")
+
+    // The address field still loads a page, and the reload button still reaches the page.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("offair-test-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let page = folder.appendingPathComponent("page.html")
+    try Data("<html><body>page</body></html>".utf8).write(to: page)
+    address.field.stringValue = page.path
+    #expect(NSApp.sendAction(try #require(address.field.action), to: address.field.target, from: address.field))
+    for _ in 0..<50 where web.webView.url == nil { settle(0.1) }
+    #expect(web.webView.url?.lastPathComponent == "page.html")
+    #expect(found[1].target === web)
+    #expect(NSApp.sendAction(try #require(found[1].action), to: found[1].target, from: found[1]))
+
+    pane.setProtected(true)
+    settle()
+    let third = pane.pane.window
+    #expect(third !== second)
+    #expect(third.isHiddenFromScreenSharing)
+    found = try items(of: third)
+    address = try #require(found[2].view as? AddressBar)
+    #expect(address.window === third)
+}
+
 @MainActor
 @Test func detailsListEveryProblem() throws {
     _ = NSApplication.shared

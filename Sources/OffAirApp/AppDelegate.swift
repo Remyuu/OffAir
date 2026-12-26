@@ -6,6 +6,10 @@ import OffAirKit
 ///
 /// It sits in the main menu, which is never seen, and is what makes the shortcuts of a tool's commands work.
 /// It is filled when a key is pressed, not before, because the tool in front changes.
+///
+/// AppKit does not call `menuNeedsUpdate(_:)` when it looks for a key equivalent (seen on macOS 27.2).
+/// It does ask `menuHasKeyEquivalent`, so the menu is filled there as well; answering `false` makes
+/// AppKit go on to match the key against the items, which are the tool's by then.
 @MainActor
 final class ToolCommandMenu: NSObject, NSMenuDelegate {
     let menu = NSMenu(title: Strings.tool)
@@ -20,6 +24,12 @@ final class ToolCommandMenu: NSObject, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         currentTool()?.menuItems().forEach(menu.addItem)
+    }
+
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>,
+                              action: UnsafeMutablePointer<Selector?>) -> Bool {
+        menuNeedsUpdate(menu)
+        return false
     }
 }
 
