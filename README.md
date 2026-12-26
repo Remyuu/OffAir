@@ -74,8 +74,8 @@ OffAir is an island at the top of the screen. It has no Dock icon and no menu ba
 - **Point at it** and it opens. Move away and it closes. Opening does not touch the keyboard: what you type still goes to the app you are working in.
 - **Click into the text** to type in the island. It keeps the keyboard until you click somewhere else or press Escape, and it does not become the active app while it does.
 - It holds **a note** (rich text and images: type, paste or drop), **a web page** with its own address bar and **an AI chat**. The button with the four squares lists them.
-- The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, the AI settings, ordinary windows for each tool that are hidden the same way, and Quit.
-- With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N, ⇧⌘N and ⌥⌘N open a note, web or chat window, ⌘, opens the AI settings, ⌘Q quits.
+- The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, the AI settings, ordinary windows for the note, web page and chat that are hidden the same way, the Question Helper window that viewers can see, and Quit.
+- With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N, ⇧⌘N, ⌥⌘N and ⌃⌘N open a note, web, chat or question helper window, ⌘, opens the AI settings, ⌘Q quits.
 - On a display **without a camera housing** the island is a small pill at the top centre.
 - The title of every window is the name of the app, never your content: capture software can list window titles.
 
@@ -83,7 +83,9 @@ OffAir is an island at the top of the screen. It has no Dock icon and no menu ba
 
 ![The ordinary note window with protection on and off](docs/images/windows.png)
 
-*The island with protection off and its details, and the ordinary note window with protection on and off. All pictures here are rendered from the app's own views.*
+![The Question Helper before and after a quick answer](docs/images/solve.png)
+
+*The island with protection off and its details, the ordinary note window with protection on and off, and the Question Helper before and after a quick answer. All pictures here are rendered from the app's own views.*
 
 The closed island is 36 points wider than the camera housing on each side, and it sits above the menu bar. In an app with enough menus to reach the housing it covers the end of the nearest one. **⋯ › Show State Beside the Camera** switches the two sides off: the closed island is then no wider than the housing, and you find it by pointing at the housing.
 
@@ -157,7 +159,7 @@ A new `status` line is printed whenever the verified state changes. `--fail-clos
 Add the package:
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.5.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.6.0")
 ```
 
 **Hide a window you already have.** Call this once, before the window is shown.
@@ -241,10 +243,12 @@ try ToolRegistry.shared.register(CountdownTool.self)
 
 The AI chat asks a model and writes the answer into the island or a window, where your viewers do not see it. It answers what you type. It does not look at your screen, listen to the sound or use the camera.
 
-- It works with the **Claude API** or the **OpenAI API** and a key of your own. Enter it under **⋯ › AI Settings…**. The key is kept in your login keychain, and the window you paste it into is hidden from screen sharing too.
-- What you type goes from your Mac straight to the service you chose. OffAir has no server, no account and no telemetry. The chat says where a question will go before you send the first one.
-- The conversation is kept in memory and is gone when you close the window or quit.
-- The requests are written from the two services' documentation. No request has been sent to either service yet, so treat the chat as untried until you have used it with your key.
+The **Question Helper** (⌃⌘N) takes a picture of a question: drop or paste an image, choose a file, or use the camera. It sends the picture to the service you chose and writes the answer as it arrives. **Answer** gives the final answer first; **Explain** gives the steps. The picture and the answer are kept in memory. Unlike the chat, its window is visible to everyone watching your screen and cannot be hidden, because it captures a picture and lets a model answer. The camera is only started when you press Camera, and macOS asks for permission the first time.
+
+- Both tools work with the **Claude API** or the **OpenAI API** and a key of your own. Enter it under **⋯ › AI Settings…**. The key is kept in your login keychain, and the window you paste it into is hidden from screen sharing too.
+- What you type into the chat, or the picture and note you send from the Question Helper, goes from your Mac straight to the service you chose. OffAir has no server, no account and no telemetry. The tools say where a question will go before you send the first one.
+- The conversation, the picture and the answer are kept in memory and are gone when you close the window or quit.
+- The requests are written from the two services' documentation. No request has been sent to either service yet, so treat both tools as untried until you have used them with your key.
 
 Tools of your own reach the same models through `context.ai`. [docs/AI.md](docs/AI.md) has what is sent, where the keys are, and how to add another service.
 
@@ -259,7 +263,7 @@ Tools of your own reach the same models through `context.ai`. [docs/AI.md](docs/
 | `scripts` | `make-app.sh` bundles the app, `make-icon.swift` draws its icon. |
 | `docs` | How it works, what was tested, how to write a tool, and how the models are reached. |
 
-The test windows are fully transparent, so running the tests does not flash anything on your screen. Three tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen. `OFFAIR_KEYCHAIN_TEST=1` adds the one that writes a temporary entry of its own into your login keychain, reads it, changes it and removes it; a locked keychain asks for its password.
+The test windows are fully transparent, so running the tests does not flash anything on your screen. Three tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen. `OFFAIR_KEYCHAIN_TEST=1` adds the one that writes a temporary entry of its own into your login keychain, reads it, changes it and removes it; a locked keychain asks for its password. The camera tests use a stand-in camera; no real camera is opened.
 
 ## License
 

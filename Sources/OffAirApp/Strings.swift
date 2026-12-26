@@ -196,6 +196,40 @@ enum Strings {
     static let chatNoService = tr("No service is set up.", "还没有可用的服务。", "利用できるサービスがありません。")
     static let chatRefused = tr("The service declined to answer this.", "服务拒绝回答这个问题。", "サービスがこの質問への回答を断りました。")
     static let chatCutOff = tr("The answer was cut off at the length limit.", "回答达到长度上限，被截断了。", "回答は長さの上限で打ち切られました。")
+    // Question Helper
+    static let solveImagePlaceholder = tr("Drop a picture of a question here, paste one, or use the camera.",
+                                          "把题目照片拖到这里、粘贴一张，或用摄像头拍一张。",
+                                          "問題の写真をここにドロップ、ペースト、またはカメラで撮影してください。")
+    static let solveChooseImage = tr("Choose Image…", "选择图片…", "画像を選択…")
+    static let solvePaste = tr("Paste", "粘贴", "ペースト")
+    static let solveCamera = tr("Camera", "摄像头", "カメラ")
+    static let solveTakePhoto = tr("Take Photo", "拍照", "撮影")
+    static let solveStopCamera = tr("Stop Camera", "关闭摄像头", "カメラを停止")
+    static let solveClear = tr("Clear", "清除", "クリア")
+    static let solveNewQuestion = tr("New Question", "新题目", "新しい問題")
+    static let solveAction = tr("Solve", "解答", "解答")
+    static let solveStop = tr("Stop", "停止", "停止")
+    static let solveQuick = tr("Answer", "直接答案", "答えだけ")
+    static let solveExplain = tr("Explain", "分步讲解", "解説")
+    static let solveNotePlaceholder = tr("Optional: what to solve, or how to answer", "可选：要解什么，或怎么答", "任意：解く内容や答え方")
+    static func solveEmpty(service: String, model: String) -> String {
+        tr("Drop, paste or take a picture of a question. It is sent to \(service), model \(model), with your own key. Nothing is saved.",
+           "把题目照片拖进来、粘贴或用摄像头拍一张。图片会用你自己的密钥发给 \(service)（模型 \(model)）。不会保存。",
+           "問題の写真をドロップ、ペースト、またはカメラで撮影してください。画像は自分のキーで \(service)（モデル \(model)）に送られます。保存されません。")
+    }
+    static func solveReady(service: String, model: String) -> String {
+        tr("Press Solve to send this picture to \(service), model \(model), with your own key. Nothing is saved.",
+           "按“解答”，这张图片会用你自己的密钥发给 \(service)（模型 \(model)）。不会保存。",
+           "「解答」を押すと、この画像が自分のキーで \(service)（モデル \(model)）に送られます。保存されません。")
+    }
+    static let solveNoImage = tr("Choose a picture of a question first.", "先选一张题目图片。", "まず問題の画像を選んでください。")
+    static let solveImageUnreadable = tr("That file is not a picture.", "这个文件不是图片。", "このファイルは画像ではありません。")
+    static let solveCameraUnavailable = tr("No camera was found.", "没有找到摄像头。", "カメラが見つかりません。")
+    static let solveCameraNotAuthorized = tr("Camera access is not allowed. Allow it in System Settings › Privacy & Security › Camera.",
+                                             "没有摄像头权限。请在系统设置 › 隐私与安全性 › 摄像头里允许。",
+                                             "カメラへのアクセスが許可されていません。システム設定 › プライバシーとセキュリティ › カメラで許可してください。")
+    static let solveCameraFailed = tr("The camera could not start.", "摄像头没能启动。", "カメラを起動できませんでした。")
+    static let solvePhotoFailed = tr("The camera did not give a picture.", "摄像头没有给出照片。", "カメラから写真を取得できませんでした。")
     static let toolsAsk = tr("Tools ask", "工具使用", "ツールが使うサービス")
     static let keyLabel = tr("Key", "密钥", "キー")
     static let modelLabel = tr("Model", "模型", "モデル")

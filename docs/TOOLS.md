@@ -1,6 +1,6 @@
 # Tools
 
-The island and the windows show *tools*. The app comes with three: the note, the web page and the AI chat. A tool is a Swift class that conforms to `OffAirTool`, from the `OffAirKit` library in this package.
+The island and the windows show *tools*. The app comes with four: the note, the web page, the AI chat and the Question Helper. A tool is a Swift class that conforms to `OffAirTool`, from the `OffAirKit` library in this package.
 
 This interface is new. It will change before 1.0, and the parts a tool will need for the screen and for the system's sound are not in it yet.
 
@@ -82,7 +82,7 @@ Nothing enforces rules 1, 3 and 4 at run time. Tools are compiled into the app, 
 
 A hidden place keeps your own content out of a screen share: notes, a page, a transcript. It is not there to show what a model answers about the screen, the sound or the camera while other people watch, in an exam or an interview for instance.
 
-So a tool that captures (`.systemAudio`, `.screenCapture` or `.camera`) and also lets a model answer freely (`.aiAnswer`) has to declare `surface: .shared`. The registry refuses it otherwise. A shared tool is not offered in the island. It gets an ordinary window that everyone watching the screen can see, and that window cannot be hidden. Transcribing and translating (`.aiTranslate`) are not answering, and a tool that only does those may stay hidden.
+So a tool that captures (`.systemAudio`, `.screenCapture` or `.camera`) and also lets a model answer freely (`.aiAnswer`) has to declare `surface: .shared`. The registry refuses it otherwise. A shared tool is not offered in the island. It gets an ordinary window that everyone watching the screen can see, and that window cannot be hidden. The Question Helper is one such tool: it takes a picture of a question from a file, the clipboard or the camera. Transcribing and translating (`.aiTranslate`) are not answering, and a tool that only does those may stay hidden.
 
 A hidden tool can always be made visible by the user, with the switch in the details.
 

@@ -1,18 +1,19 @@
 # Models
 
-A tool can ask a model. The app comes with one tool that does, the AI chat, and with two services to ask: the Claude API and the OpenAI API. Each needs a key of your own. OffAir has no server and no account of its own.
+A tool can ask a model. The app comes with two tools that do, the AI chat and the Question Helper, and with two services to ask: the Claude API and the OpenAI API. Each service needs a key of your own. OffAir has no server and no account of its own.
 
 Both services are reached the way their documentation describes. So far no request from OffAir has gone to either of them: the tests answer from a script. [TESTED.md](TESTED.md) says what was checked.
 
 ## What leaves your Mac
 
 - What you type into the chat, the earlier turns of the same conversation and one fixed instruction ("be brief, answer in plain text") go to the service you chose, over HTTPS, straight from this Mac.
+- In the Question Helper, the picture of the question, an optional note and one fixed instruction go to the service you chose. The answer comes back piece by piece. The picture and the answer stay in memory; nothing is written to disk.
 - A key goes only to the service it belongs to, as a header of the request.
 - Nothing is sent before you send a question. The one exception is the Check button in the settings, which asks the service for its list of models to see whether it accepts the key.
 - The chat keeps the conversation in memory. It is gone when you choose New Conversation, close the window or quit. Nothing is written to disk.
 - What the service keeps is the service's matter. OffAir asks OpenAI not to store the answer (`store: false`). The Claude API has no such switch in a request: your account's terms decide.
 
-Hiding the window keeps the conversation out of your screen share. It does not keep it from the service.
+Hiding the window keeps the conversation out of your screen share. It does not keep it from the service. The Question Helper window cannot be hidden: it captures a picture and lets a model answer, so everyone watching your screen sees it.
 
 ## Keys
 
@@ -38,7 +39,11 @@ Answers are streamed. A redirect is refused and not followed, so a key never tra
 
 **OpenAI API.** Requests carry `store: false`. `preference: .fast` asks for low reasoning effort; otherwise the service's default applies.
 
-**When a service declines.** Both services can decline to answer. The adapters report that as `.refused`, and the chat removes what had arrived before, because a refused answer is not an answer.
+**When a service declines.** Both services can decline to answer. The adapters report that as `.refused`, and the tool removes what had arrived before, because a refused answer is not an answer.
+
+## A question in a picture
+
+The Question Helper sends a message with an image part and a text part. Both services accept pictures. Its **Answer** mode uses `preference: .fast` and asks for the final answer first; **Explain** uses `.balanced` and asks for the steps. A picture larger than 2048 pixels on its long side or 4.5 MB is reduced and encoded before it is sent. The tool declares `.camera` and `.aiAnswer`, so its surface is `.shared`: it gets an ordinary window that cannot be hidden and is not offered in the island.
 
 ## In a tool
 
@@ -140,3 +145,4 @@ An adapter for another service that speaks HTTP and streams server-sent events b
 - Markdown in the chat. The model is asked for plain text.
 - Saving a conversation.
 - A choice of service or model per tool. There is one choice for all tools.
+- A search of the web or of a question bank. The Question Helper reads the picture with the model chosen in the settings; it does not call a search API.

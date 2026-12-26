@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         "note": ("n", .command),
         "web": ("n", [.command, .shift]),
         "chat": ("n", [.command, .option]),
+        "solve": ("n", [.command, .control]),
     ]
 
     /// - Parameters:

@@ -182,6 +182,7 @@ cat > "$PLIST" <<PLIST_END
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSCameraUsageDescription</key><string>OffAir uses the camera to take a picture of a question for the Question Helper window.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
 </dict>
