@@ -1,0 +1,150 @@
+import AppKit
+import Foundation
+import OffAir
+import Testing
+@testable import OffAirApp
+
+// The windows are fully transparent and ignore the mouse, so the tests do not disturb the screen.
+//
+// Set OFFAIR_SNAPSHOT_DIR to a folder to get a PNG of every state: the pictures in docs/ are made this way.
+// They are drawn by AppKit into memory, not captured from the screen.
+
+@MainActor
+private func settle(_ seconds: TimeInterval = 0.3) {
+    RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+}
+
+@MainActor
+private func makePane(_ kind: PaneController.Kind, size: NSSize, dark: Bool = false) -> PaneController {
+    let app = NSApplication.shared
+    app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    let pane = PaneController(kind: kind, frame: NSRect(origin: NSPoint(x: 200, y: 200), size: size))
+    pane.pane.window.alphaValue = 0
+    pane.pane.window.ignoresMouseEvents = true
+    pane.pane.window.orderFrontRegardless()
+    settle()
+    return pane
+}
+
+@MainActor
+private func snapshot(_ window: NSWindow, _ name: String) throws {
+    try snapshot(view: try #require(window.contentView?.superview), name)
+}
+
+@MainActor
+private func snapshot(view: NSView, _ name: String) throws {
+    guard let dir = ProcessInfo.processInfo.environment["OFFAIR_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let data = try #require(rep.representation(using: .png, properties: [:]))
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+}
+
+@MainActor
+@Test func noteWindowFollowsTheProtectionState() throws {
+    let pane = makePane(.note, size: NSSize(width: 480, height: 340))
+    defer { pane.pane.window.orderOut(nil) }
+    pane.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date\n3. Ask Dana about the contract")
+    pane.pane.refreshStatus()
+    #expect(pane.pane.status.level == .hidden)
+    #expect(pane.pane.window.isHiddenFromScreenSharing)
+    #expect(pane.pane.window.title == "OffAir", "the title must not carry content")
+    try snapshot(pane.pane.window, "note-hidden")
+
+    pane.setProtected(false)
+    settle()
+    pane.pane.refreshStatus()
+    #expect(pane.pane.status.level == .visible)
+    #expect(pane.pane.window.windowServerSharingState == .readOnly)
+    #expect(pane.textView?.string.hasPrefix("Talking points") == true, "content survives the window replacement")
+    try snapshot(pane.pane.window, "note-visible")
+
+    pane.setProtected(true)
+    settle()
+    pane.pane.refreshStatus()
+    #expect(pane.pane.status.level == .hidden)
+    #expect(pane.pane.window.toolbar != nil)
+}
+
+@MainActor
+@Test func emptyNoteAndWebWindowsBuild() throws {
+    let note = makePane(.note, size: NSSize(width: 480, height: 340))
+    try snapshot(note.pane.window, "note-empty")
+    note.pane.window.orderOut(nil)
+
+    let web = makePane(.web, size: NSSize(width: 860, height: 480))
+    #expect(web.webView != nil)
+    #expect(web.pane.window.isHiddenFromScreenSharing)
+    try snapshot(web.pane.window, "web-empty")
+    web.pane.window.setFrame(NSRect(x: 200, y: 200, width: 640, height: 400), display: true)
+    settle()
+    try snapshot(web.pane.window, "web-narrow")
+    web.pane.window.setFrame(NSRect(x: 100, y: 200, width: 1100, height: 400), display: true)
+    settle()
+    try snapshot(web.pane.window, "web-wide")
+    web.pane.window.orderOut(nil)
+
+    let dark = makePane(.note, size: NSSize(width: 480, height: 340), dark: true)
+    dark.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date")
+    try snapshot(dark.pane.window, "note-hidden-dark")
+    dark.pane.window.orderOut(nil)
+    NSApplication.shared.appearance = nil
+}
+
+@MainActor
+@Test func detailsListEveryProblem() throws {
+    _ = NSApplication.shared
+    let states: [(String, OffAirStatus)] = [
+        ("details-hidden", OffAirStatus(isRequested: true)),
+        ("details-visible", OffAirStatus(isRequested: false)),
+        ("details-failing", OffAirStatus(isRequested: true, problems: [.notApplied(reported: .readOnly), .auxiliaryWindowsExposed(count: 2)])),
+    ]
+    for (name, status) in states {
+        let details = StatusDetailsController(status: status)
+        let size = details.view.fittingSize
+        #expect(size.width > 250 && size.height > 100)
+        // A plain backdrop the size of the popover, so the picture is not transparent.
+        let backdrop = NSBox(frame: NSRect(origin: .zero, size: size))
+        backdrop.boxType = .custom
+        backdrop.borderWidth = 0
+        backdrop.fillColor = .windowBackgroundColor
+        backdrop.contentViewMargins = .zero
+        details.view.translatesAutoresizingMaskIntoConstraints = true
+        details.view.frame = backdrop.bounds
+        backdrop.addSubview(details.view)
+        backdrop.layoutSubtreeIfNeeded()
+        func labels(_ view: NSView) -> [String] {
+            ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(labels)
+        }
+        let text = labels(details.view)
+        #expect(text.contains(Strings.bodyLimits), "the limits are stated in every state")
+        if status.level == .failing {
+            #expect(text.contains(Strings.problemNotApplied))
+            #expect(text.contains(Strings.problemAuxiliary(2)))
+        }
+        try snapshot(view: backdrop, name)
+    }
+}
+
+@Test func addressesAreCompleted() {
+    #expect(PaneController.url(fromUserInput: "example.com/a")?.absoluteString == "https://example.com/a")
+    #expect(PaneController.url(fromUserInput: "localhost:3000")?.absoluteString == "http://localhost:3000")
+    #expect(PaneController.url(fromUserInput: "http://example.com")?.absoluteString == "http://example.com")
+    #expect(PaneController.url(fromUserInput: "/tmp/a.pdf")?.isFileURL == true)
+    #expect(PaneController.url(fromUserInput: "   ") == nil)
+}
+
+@Test func showOptionsAreParsed() throws {
+    guard case .show(let o) = try CommandLineParser.parse(["show", "--frame", "10,20,300,200", "--on-top", "--json", "--font-size", "20", "-"]) else {
+        Issue.record("not parsed as show")
+        return
+    }
+    #expect(o.frame == NSRect(x: 10, y: 20, width: 300, height: 200))
+    #expect(o.keepOnTop && o.json && o.readsStandardInput && !o.startVisible)
+    #expect(o.fontSize == 20)
+    #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--frame", "1,2"]) }
+    #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--url", "example.com", "-"]) }
+    #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--text", "secret"]) }
+    if case .app = try CommandLineParser.parse(["-NSDocumentRevisionsDebugMode", "YES"]) {} else { Issue.record("unknown arguments should open the app") }
+}

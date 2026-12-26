@@ -1,0 +1,109 @@
+import Foundation
+
+/// The app's own strings in English, Simplified Chinese and Japanese.
+/// The system picks the language; set OFFAIR_LANG=en|zh-Hans|ja to override.
+enum Strings {
+    private enum Language: String { case en, zh = "zh-Hans", ja }
+
+    private static let language: Language = {
+        if let forced = ProcessInfo.processInfo.environment["OFFAIR_LANG"], let l = Language(rawValue: forced) { return l }
+        let pick = Bundle.preferredLocalizations(from: ["en", "zh-Hans", "ja"], forPreferences: Locale.preferredLanguages).first
+        return pick.flatMap(Language.init(rawValue:)) ?? .en
+    }()
+
+    private static func tr(_ en: String, _ zh: String, _ ja: String) -> String {
+        switch language {
+        case .en: return en
+        case .zh: return zh
+        case .ja: return ja
+        }
+    }
+
+    static let appName = "OffAir"
+
+    // Menus
+    static let about = tr("About OffAir", "关于 OffAir", "OffAir について")
+    static let hideApp = tr("Hide OffAir", "隐藏 OffAir", "OffAir を隠す")
+    static let hideOthers = tr("Hide Others", "隐藏其他", "ほかを隠す")
+    static let showAll = tr("Show All", "全部显示", "すべてを表示")
+    static let quit = tr("Quit OffAir", "退出 OffAir", "OffAir を終了")
+    static let file = tr("File", "文件", "ファイル")
+    static let newNote = tr("New Note", "新建笔记", "新規メモ")
+    static let newWeb = tr("New Web Window", "新建网页窗口", "新規 Web ウインドウ")
+    static let insertFile = tr("Insert File…", "插入文件…", "ファイルを挿入…")
+    static let saveAs = tr("Save Note As…", "笔记另存为…", "メモを別名で保存…")
+    static let closeWindow = tr("Close Window", "关闭窗口", "ウインドウを閉じる")
+    static let edit = tr("Edit", "编辑", "編集")
+    static let undo = tr("Undo", "撤销", "取り消す")
+    static let redo = tr("Redo", "重做", "やり直す")
+    static let cut = tr("Cut", "剪切", "カット")
+    static let copy = tr("Copy", "拷贝", "コピー")
+    static let paste = tr("Paste", "粘贴", "ペースト")
+    static let selectAll = tr("Select All", "全选", "すべてを選択")
+    static let find = tr("Find…", "查找…", "検索…")
+    static let format = tr("Format", "格式", "フォーマット")
+    static let bigger = tr("Bigger", "放大", "大きく")
+    static let smaller = tr("Smaller", "缩小", "小さく")
+    static let bold = tr("Bold", "粗体", "ボールド")
+    static let view = tr("View", "显示", "表示")
+    static let hideFromSharing = tr("Hide from Screen Sharing", "不在屏幕共享中显示", "画面共有に表示しない")
+    static let keepOnTop = tr("Keep on Top", "保持在最前", "常に手前に表示")
+    static let window = tr("Window", "窗口", "ウインドウ")
+    static let minimize = tr("Minimize", "最小化", "しまう")
+    static let zoom = tr("Zoom", "缩放", "拡大／縮小")
+    static let help = tr("Help", "帮助", "ヘルプ")
+    static let helpOnline = tr("OffAir on GitHub", "GitHub 上的 OffAir", "GitHub の OffAir")
+
+    // Status pill
+    static let pillHidden = tr("Hidden from sharing", "共享中不可见", "共有に映りません")
+    static let pillVisible = tr("Visible in sharing", "共享中可见", "共有に映ります")
+    static let pillFailing = tr("Not protected", "保护未生效", "保護されていません")
+
+    // Details popover
+    static let titleHidden = tr("This window stays out of screen sharing",
+                                "这个窗口不会出现在屏幕共享里",
+                                "このウインドウは画面共有に映りません")
+    static let titleVisible = tr("This window shows up in screen sharing",
+                                 "这个窗口会出现在屏幕共享里",
+                                 "このウインドウは画面共有に映ります")
+    static let titleFailing = tr("Protection is not working",
+                                 "保护没有生效",
+                                 "保護が機能していません")
+    static let bodyScope = tr(
+        "You keep seeing it on your own display. Meeting apps and browsers that capture through ScreenCaptureKit leave it out.",
+        "你自己的屏幕上照常看得到。通过 ScreenCaptureKit 采集画面的会议软件和浏览器不会拍到它。",
+        "自分の画面にはそのまま表示されます。ScreenCaptureKit で画面を取り込む会議アプリやブラウザには映りません。")
+    static let bodyLimits = tr(
+        "Recorders that use the older capture interfaces still record it, and so does a camera pointed at your screen. Try it with your own software before you rely on it.",
+        "仍在使用旧采集接口的录屏软件照样录得到，对着屏幕拍的相机也一样。正式使用前，请先用你自己的软件试一次。",
+        "古いキャプチャ API を使う録画ソフトには映ります。画面に向けたカメラにも映ります。頼る前に、お使いのソフトで一度お試しください。")
+    static let switchLabel = tr("Hide from screen sharing", "不在屏幕共享中显示", "画面共有に表示しない")
+    static let verified = tr("Confirmed by the window server", "已向系统的窗口服务核实", "ウインドウサーバで確認済み")
+    static let learnMore = tr("How it works and what it cannot do", "工作原理和做不到的事", "仕組みとできないこと")
+    static let problemNotApplied = tr("The system still treats this window as shareable.",
+                                      "系统仍然把这个窗口当作可共享的。",
+                                      "システムはこのウインドウをまだ共有可能として扱っています。")
+    static func problemAuxiliary(_ n: Int) -> String {
+        tr("\(n) other window(s) of this app, such as a menu or dialog, can be captured.",
+           "本应用还有 \(n) 个别的窗口（菜单或对话框）可以被拍到。",
+           "このアプリのほかのウインドウ（メニューやダイアログ）\(n) 個が取り込まれる状態です。")
+    }
+
+    // In the window
+    static let bannerVisible = tr("Everyone watching your screen can see this window",
+                                  "正在看你屏幕的人看得到这个窗口",
+                                  "画面を見ている全員にこのウインドウが見えています")
+    static let notePlaceholder = tr("Type, paste or drop what should stay out of your screen share.",
+                                    "把不想出现在屏幕共享里的内容写在、粘贴或拖到这里。",
+                                    "画面共有に映したくない内容を、ここに入力、ペースト、またはドロップしてください。")
+    static let addressPlaceholder = tr("Enter a web address", "输入网址", "Web アドレスを入力")
+    static let webEmpty = tr("Open a page that should stay out of your screen share",
+                             "打开一个不想出现在屏幕共享里的网页",
+                             "画面共有に映したくないページを開きます")
+    static let tipBack = tr("Back", "后退", "戻る")
+    static let tipForward = tr("Forward", "前进", "進む")
+    static let tipReload = tr("Reload", "重新载入", "再読み込み")
+    static let tipPin = tr("Keep on top", "保持在最前", "常に手前に表示")
+    static let tipStatus = tr("Show protection details", "查看保护详情", "保護の詳細を表示")
+    static let savedNoteName = tr("Note", "笔记", "メモ")
+}
