@@ -230,7 +230,7 @@ WindowGroup {
 | `scripts` | `make-app.sh` bundles the app, `make-icon.swift` draws its icon. |
 | `docs` | How it works, and what was tested. |
 
-The test windows are fully transparent, so running the tests does not flash anything on your screen. One test takes the keyboard for a moment, the way a click into the island does, and gives it back. A test with the real pointer shows an island on screen and only runs when `OFFAIR_POINTER_TEST` is set.
+The test windows are fully transparent, so running the tests does not flash anything on your screen, and none of them takes the keyboard. Two tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen.
 
 ## License
 

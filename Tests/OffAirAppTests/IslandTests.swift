@@ -166,8 +166,11 @@ private func descendants<T: NSView>(of view: NSView, as type: T.Type) -> [T] {
 }
 
 // This test takes the keyboard for a moment, the way a click into the island does, and gives it back.
+// Off unless OFFAIR_KEYBOARD_TEST is set: a key that somebody presses in that moment goes to the test
+// and not to the app they are typing in, and it can end the test run early without a failure.
 @MainActor
-@Test func islandTakesTheKeyboardOnlyWhenItsTextIsClicked() throws {
+@Test(.enabled(if: ProcessInfo.processInfo.environment["OFFAIR_KEYBOARD_TEST"] != nil))
+func islandTakesTheKeyboardOnlyWhenItsTextIsClicked() throws {
     let island = makeIsland(notched)
     defer { island.pane.window.orderOut(nil) }
     island.setText("Type here", fontSize: nil)

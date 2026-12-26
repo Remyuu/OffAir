@@ -111,6 +111,8 @@ private func snapshot(view: NSView, _ name: String) throws {
         backdrop.borderWidth = 0
         backdrop.fillColor = .windowBackgroundColor
         backdrop.contentViewMargins = .zero
+        // Always light. Left to the app's appearance, the picture depends on which test ran before this one.
+        backdrop.appearance = NSAppearance(named: .aqua)
         details.view.translatesAutoresizingMaskIntoConstraints = true
         details.view.frame = backdrop.bounds
         backdrop.addSubview(details.view)
@@ -185,6 +187,8 @@ private func snapshot(view: NSView, _ name: String) throws {
     #expect(own.attribute(.link, at: 0, effectiveRange: nil) as? URL == Strings.projectURL)
 
     let renamed = AppDelegate.aboutCredits(appName: "Scratchpad")
-    #expect(renamed.string.contains("OffAir\n"))
+    // The first line names the project, in each of the app's languages.
+    #expect(renamed.string.hasPrefix(Strings.builtFrom + "\n"))
+    #expect(Strings.builtFrom.contains("OffAir"))
     #expect(renamed.string.hasSuffix("github.com/Remyuu/OffAir"))
 }
