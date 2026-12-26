@@ -265,7 +265,6 @@ public final class OffAirWindow: NSObject {
         new.titlebarAppearsTransparent = old.titlebarAppearsTransparent
         new.toolbarStyle = old.toolbarStyle
         new.titlebarSeparatorStyle = old.titlebarSeparatorStyle
-        new.level = old.level
         new.collectionBehavior = old.collectionBehavior
         new.hasShadow = old.hasShadow
         new.alphaValue = old.alphaValue
@@ -278,11 +277,14 @@ public final class OffAirWindow: NSObject {
         new.tabbingMode = old.tabbingMode
         new.animationBehavior = old.animationBehavior
         new.ignoresMouseEvents = old.ignoresMouseEvents
+        new.isMovable = old.isMovable
         if let panel = old as? NSPanel, let newPanel = new as? NSPanel {
             newPanel.isFloatingPanel = panel.isFloatingPanel
             newPanel.becomesKeyOnlyIfNeeded = panel.becomesKeyOnlyIfNeeded
             newPanel.worksWhenModal = panel.worksWhenModal
         }
+        // After the panel properties: `isFloatingPanel` sets the level as a side effect.
+        new.level = old.level
 
         // Chrome and content travel with the content, so nothing has to be rebuilt.
         // Asking a window without a title bar for its accessories raises an exception.

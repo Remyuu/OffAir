@@ -45,6 +45,20 @@ Consequences for your code:
 - The switch is refused while the window is in full screen.
 - The SwiftUI modifier and `NSWindow.hideFromScreenSharing()` cannot replace a window they do not own. They are reliable for switching protection on once.
 
+## The island
+
+The app's island is an `OffAirWindow` whose window is a borderless, non-activating panel at status bar level, on the display with the camera housing. Everything above applies to it unchanged: it gets its sharing type at creation, and switching protection replaces the panel.
+
+Three things about it are not obvious.
+
+**It must not take the keyboard by itself.** AppKit hands the keyboard to a window on its own initiative at times, when an app starts for one. A panel that can become key then takes the keyboard away from the app in front, without any sign on screen, because an app without a Dock icon and a menu bar shows none. The island's panel therefore refuses to become key until something that is typed into is clicked, and refuses again once it has let go. Pointing at the island, opening it and pressing its buttons leave the keyboard where it was.
+
+**Giving the keyboard back.** A non-activating panel that is key keeps the keyboard until it leaves the screen. On Escape the island orders its panel out and in again within one screen update, and the window that had the keyboard before has it again. When OffAir did come forward, for a file panel, it afterwards activates the app that was in front before.
+
+**Opening and closing.** The panel takes the size of the open island at once and a black shape inside it grows from the camera housing, so the window server never has to animate a window. The shape and the two views in it are animated together, explicitly: left to implicit animations, the views lag behind the shape and the content slides. Closing, the views keep their frames until the animation is over, because a text view stops drawing as soon as its frame leaves the visible area and the text would vanish before the island has closed.
+
+The closed island is above the menu bar and wider than the camera housing. It can cover the end of a long menu bar; the app has a setting that keeps it to the width of the housing.
+
 ## Other windows of the same app
 
 Hiding one window does not hide what the app shows elsewhere.

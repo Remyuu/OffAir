@@ -1,0 +1,367 @@
+import AppKit
+import Foundation
+import OffAir
+import Testing
+@testable import OffAirApp
+
+// The island is tested at the place of a 14-inch MacBook Pro's camera housing and on a display without one.
+// Its panel is fully transparent and ignores the mouse here, so nothing shows up on screen.
+//
+// Set OFFAIR_SNAPSHOT_DIR to a folder to get a PNG of every state, drawn by AppKit into memory.
+
+private let notched = IslandGeometry(screen: NSRect(x: 0, y: 0, width: 1512, height: 982),
+                                     notch: NSRect(x: 663.5, y: 950, width: 185, height: 32))
+private let plain = IslandGeometry(screen: NSRect(x: 0, y: 0, width: 1440, height: 900), notch: nil)
+
+@MainActor
+private func settle(_ seconds: TimeInterval = 0.3) {
+    RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+}
+
+@MainActor
+private func makeIsland(_ geometry: IslandGeometry, isProtected: Bool = true, size: IslandController.Size = .medium) -> IslandController {
+    _ = NSApplication.shared
+    let island = IslandController(geometry: geometry, isProtected: isProtected, size: size)
+    // Wherever the real pointer is, for these tests it is not on the island.
+    island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    island.pane.window.alphaValue = 0
+    island.pane.window.ignoresMouseEvents = true
+    island.show()
+    settle()
+    return island
+}
+
+@MainActor
+private func snapshot(_ island: IslandController, _ name: String) throws {
+    guard let dir = ProcessInfo.processInfo.environment["OFFAIR_SNAPSHOT_DIR"], !dir.isEmpty else { return }
+    let view = try #require(island.pane.window.contentView)
+    let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let data = try #require(rep.representation(using: .png, properties: [:]))
+    try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    try data.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
+}
+
+/// A click, handed to the window directly. Nothing is sent through the system, so no other app sees it.
+@MainActor
+private func click(_ window: NSWindow, at point: NSPoint) {
+    func event(_ type: NSEvent.EventType) -> NSEvent {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!
+    }
+    // The release goes into the queue first: controls wait for it while they handle the press.
+    NSApp.postEvent(event(.leftMouseUp), atStart: false)
+    window.sendEvent(event(.leftMouseDown))
+}
+
+@MainActor
+private func pressEscape(in window: NSWindow) {
+    window.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                      isARepeat: false, keyCode: 53)!)
+}
+
+@MainActor
+private func center(of view: NSView) -> NSPoint {
+    view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+}
+
+@MainActor
+private func descendants<T: NSView>(of view: NSView, as type: T.Type) -> [T] {
+    view.subviews.flatMap { ($0 as? T).map { [$0] } ?? [] + descendants(of: $0, as: type) }
+}
+
+@Test func islandWrapsTheCameraHousing() {
+    #expect(notched.hasNotch)
+    // Closed: the housing plus one ear on each side, flush with the top of the screen.
+    // The housing is centred on a whole point and windows sit on whole points, so the width is even.
+    #expect(notched.collapsedFrame == NSRect(x: 627, y: 950, width: 258, height: 32))
+    // Open: centred on the housing, hanging from the top edge.
+    let open = notched.expandedFrame(for: NSSize(width: 480, height: 320))
+    #expect(open == NSRect(x: 516, y: 662, width: 480, height: 320))
+    #expect(open.midX == notched.collapsedFrame.midX)
+    #expect(notched.headerHeight == 32)
+}
+
+@Test func islandCanStayBehindTheCameraHousing() {
+    // Without ears the closed island is the housing itself, on whole points, and the open one is unchanged.
+    var compact = notched
+    compact.ear = 0
+    #expect(compact.collapsedFrame == NSRect(x: 663, y: 950, width: 186, height: 32))
+    #expect(!compact.showsMarks)
+    #expect(notched.showsMarks)
+    #expect(compact.expandedFrame(for: NSSize(width: 480, height: 320)) == notched.expandedFrame(for: NSSize(width: 480, height: 320)))
+    #expect(compact.expandedFrame(for: NSSize(width: 200, height: 320)).width == notched.expandedFrame(for: NSSize(width: 200, height: 320)).width)
+}
+
+@Test func islandIsAPillWithoutACameraHousing() {
+    #expect(!plain.hasNotch)
+    let closed = plain.collapsedFrame
+    #expect(closed.midX == 720)
+    #expect(closed.maxY == 896, "the pill floats a little under the top edge")
+    #expect(closed.height == 22)
+    let open = plain.expandedFrame(for: NSSize(width: 480, height: 320))
+    #expect(open.maxY == 896)
+    #expect(open.midX == 720)
+    // A size that does not fit is cut down to the screen.
+    let huge = plain.expandedFrame(for: NSSize(width: 4000, height: 4000))
+    #expect(huge.width <= 1440 - 16)
+    #expect(huge.height < 900)
+}
+
+@MainActor
+@Test func islandStaysHiddenWhileItOpensAndCloses() throws {
+    let island = makeIsland(notched)
+    defer { island.pane.window.orderOut(nil) }
+    island.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date\n3. Ask Dana about the contract", fontSize: nil)
+
+    #expect(island.pane.window is IslandPanel)
+    #expect(island.pane.window.styleMask.contains(.nonactivatingPanel), "typing in the island must not make OffAir the active app")
+    #expect(island.pane.window.level == .statusBar)
+    #expect(island.pane.window.frame == notched.collapsedFrame)
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+    try snapshot(island, "island-closed")
+
+    island.setExpanded(true, animated: false)
+    settle()
+    #expect(island.isExpanded)
+    #expect(island.pane.window.frame == notched.expandedFrame(for: IslandController.Size.medium.points))
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+    #expect(island.textView?.string.hasPrefix("Talking points") == true)
+    try snapshot(island, "island-open")
+
+    island.setExpanded(false, animated: false)
+    settle()
+    #expect(island.pane.window.frame == notched.collapsedFrame)
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+
+    // The animated path ends in the same place.
+    island.setExpanded(true)
+    settle(0.6)
+    #expect(island.pane.window.frame == notched.expandedFrame(for: IslandController.Size.medium.points))
+    island.setExpanded(false)
+    settle(0.6)
+    #expect(island.pane.window.frame == notched.collapsedFrame)
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+}
+
+@MainActor
+@Test func islandClosesByItselfUnlessPinned() {
+    let island = makeIsland(notched)
+    defer { island.pane.window.orderOut(nil) }
+    // Opened for a moment, the way the app does at launch. The pointer is not on it, so it closes again.
+    island.peek(for: 0.3)
+    settle(0.2)
+    #expect(island.isExpanded)
+    settle(1.4)
+    #expect(!island.isExpanded)
+    #expect(island.pane.window.frame == notched.collapsedFrame)
+
+    island.setPinned(true)
+    settle(1.2)
+    #expect(island.isExpanded, "a pinned island stays open")
+    island.setPinned(false)
+    settle(1.4)
+    #expect(!island.isExpanded)
+}
+
+// This test takes the keyboard for a moment, the way a click into the island does, and gives it back.
+@MainActor
+@Test func islandTakesTheKeyboardOnlyWhenItsTextIsClicked() throws {
+    let island = makeIsland(notched)
+    defer { island.pane.window.orderOut(nil) }
+    island.setText("Type here", fontSize: nil)
+    var panel = try #require(island.pane.window as? IslandPanel)
+    #expect(!panel.canBecomeKey, "showing the island must not take the keyboard from the app in front")
+
+    island.peek(for: 30)
+    settle()
+    #expect(!panel.isKeyWindow)
+
+    // A button is not typed into: clicking it leaves the keyboard where it is.
+    let content = try #require(panel.contentView)
+    let button = try #require(descendants(of: content, as: SymbolButton.self).first { !$0.isHiddenOrHasHiddenAncestor })
+    click(panel, at: center(of: button))
+    settle(0.1)
+    #expect(!panel.isKeyWindow)
+
+    // The text is.
+    let text = try #require(island.textView)
+    click(panel, at: center(of: text))
+    settle(0.1)
+    #expect(panel.isKeyWindow)
+    #expect(panel.firstResponder === text)
+
+    // Switching the protection replaces the panel. The new one goes on holding the keyboard.
+    island.setProtected(false)
+    settle()
+    panel = try #require(island.pane.window as? IslandPanel)
+    #expect(panel.isKeyWindow)
+    #expect(panel.firstResponder === text)
+    island.setProtected(true)
+    settle()
+    panel = try #require(island.pane.window as? IslandPanel)
+    #expect(panel.isKeyWindow)
+    #expect(panel.isHiddenFromScreenSharing)
+
+    // Escape gives the keyboard back and closes the island.
+    pressEscape(in: panel)
+    settle(0.6)
+    #expect(!panel.isKeyWindow)
+    #expect(!panel.canBecomeKey)
+    #expect(!island.isExpanded)
+    #expect(panel.isVisible)
+    #expect(panel.isHiddenFromScreenSharing)
+
+    // A click on the closed island opens it for typing.
+    click(panel, at: NSPoint(x: 18, y: 16))
+    settle(0.6)
+    #expect(island.isExpanded)
+    #expect(panel.isKeyWindow)
+    #expect(panel.firstResponder === text)
+    pressEscape(in: panel)
+    settle(0.6)
+    #expect(!panel.isKeyWindow)
+    #expect(!island.isExpanded)
+}
+
+@MainActor
+@Test func islandProtectionCanBeSwitched() throws {
+    let island = makeIsland(notched)
+    defer { island.pane.window.orderOut(nil) }
+    island.setText("Do not mention the launch date", fontSize: nil)
+    // Pinned, or the island would close by itself: the pointer is not on it.
+    island.setPinned(true)
+    settle()
+    let first = island.pane.window
+
+    island.setProtected(false)
+    settle()
+    #expect(island.pane.window !== first, "the panel is replaced, not re-flagged")
+    #expect(island.pane.window is IslandPanel)
+    #expect(island.pane.window.level == .statusBar)
+    #expect(island.pane.window.frame == first.frame)
+    #expect(island.pane.status.level == .visible)
+    #expect(island.pane.window.windowServerSharingState == .readOnly)
+    try snapshot(island, "island-open-visible")
+    island.setPinned(false)
+    island.setExpanded(false, animated: false)
+    settle()
+    try snapshot(island, "island-closed-visible")
+    island.setPinned(true)
+
+    island.setProtected(true)
+    settle()
+    #expect(island.pane.status.level == .hidden)
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+    #expect(island.textView?.string == "Do not mention the launch date")
+
+    // Handing the keyboard back orders the panel out and in again. That must not cost the protection.
+    island.pane.window.orderOut(nil)
+    island.pane.window.orderFrontRegardless()
+    settle()
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+}
+
+@MainActor
+@Test func islandPagesAndDetails() throws {
+    let island = makeIsland(notched)
+    defer { island.pane.window.orderOut(nil) }
+    island.setPinned(true)
+    settle()
+    try snapshot(island, "island-open-empty")
+
+    island.showPage(.web)
+    settle()
+    #expect(island.page == .web)
+    #expect(island.webView != nil)
+    try snapshot(island, "island-open-web")
+
+    island.setDetailsShown(true)
+    settle()
+    #expect(island.showsDetails)
+    #expect(island.pane.window.frame.height >= IslandController.Size.medium.points.height)
+    try snapshot(island, "island-open-details")
+    island.dismiss()
+    #expect(!island.showsDetails, "Escape leaves the details first")
+
+    // Kept behind the camera housing while closed: the open island is not affected.
+    island.setShowsStateWhenClosed(false)
+    settle()
+    #expect(island.isExpanded)
+    #expect(!island.showsStateWhenClosed)
+    #expect(island.pane.window.frame.size == notched.expandedFrame(for: IslandController.Size.medium.points).size)
+    island.setShowsStateWhenClosed(true)
+
+    island.setSize(.small)
+    settle()
+    #expect(island.pane.window.frame.size == notched.expandedFrame(for: IslandController.Size.small.points).size)
+    island.showPage(.note)
+    island.setText("Small", fontSize: nil)
+    settle()
+    try snapshot(island, "island-open-small")
+    island.setSize(.medium)
+}
+
+@MainActor
+@Test func islandOnADisplayWithoutACameraHousing() throws {
+    let island = makeIsland(plain)
+    defer { island.pane.window.orderOut(nil) }
+    island.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date", fontSize: nil)
+    #expect(island.pane.window.frame == plain.collapsedFrame)
+    try snapshot(island, "pill-closed")
+    island.setPinned(true)
+    settle()
+    #expect(island.pane.window.frame == plain.expandedFrame(for: IslandController.Size.medium.points))
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+    try snapshot(island, "pill-open")
+}
+
+/// Lets the app handle the events the system has for it, the way a running app does.
+@MainActor
+private func handleEvents(for seconds: TimeInterval) {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end {
+        if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.05), inMode: .default, dequeue: true) {
+            NSApp.sendEvent(event)
+        }
+    }
+}
+
+// Hover, with the real pointer. The island is put where the pointer is and has to open by itself.
+// Off unless OFFAIR_POINTER_TEST is set: unlike the other tests, this one shows on screen for a moment.
+@MainActor
+@Test(.enabled(if: ProcessInfo.processInfo.environment["OFFAIR_POINTER_TEST"] != nil))
+func islandOpensUnderTheRealPointer() throws {
+    _ = NSApplication.shared
+    let pointer = NSEvent.mouseLocation
+    let screen = try #require(NSScreen.screens.first { $0.frame.contains(pointer) })
+    // A stand-in display whose top edge runs just above the pointer, with the camera housing centred on it.
+    let top = min(pointer.y + 16, screen.frame.maxY)
+    let geometry = IslandGeometry(screen: NSRect(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width, height: top - screen.frame.minY),
+                                  notch: NSRect(x: (pointer.x - 92).rounded(), y: top - 32, width: 185, height: 32))
+    let island = IslandController(geometry: geometry, size: .small)
+    defer { island.pane.window.orderOut(nil) }
+    island.setText("Pointer test", fontSize: nil)
+    island.show()
+    handleEvents(for: 1.5)
+    #expect(island.isExpanded, "the pointer resting on the island opens it")
+    #expect(!island.pane.window.isKeyWindow, "and opening does not take the keyboard")
+    handleEvents(for: 1.0)
+    #expect(island.isExpanded, "it stays open while the pointer is on it")
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+}
+
+@Test func islandOptionsAreParsed() throws {
+    guard case .show(let options) = try CommandLineParser.parse(["show", "--island", "--on-top", "--cycle", "0.5", "-"]) else {
+        Issue.record("expected a show command")
+        return
+    }
+    #expect(options.island)
+    #expect(options.keepOnTop)
+    #expect(options.cycle == 0.5)
+    #expect(options.readsStandardInput)
+    #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--island", "--frame", "0,0,300,200"]) }
+    #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--cycle", "1"]) }
+    #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--island", "--cycle", "0.01"]) }
+}

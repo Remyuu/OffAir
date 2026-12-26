@@ -9,10 +9,11 @@ private extension NSToolbarItem.Identifier {
     static let navigation = NSToolbarItem.Identifier("offair.navigation")
     static let reload = NSToolbarItem.Identifier("offair.reload")
     static let address = NSToolbarItem.Identifier("offair.address")
+    static let more = NSToolbarItem.Identifier("offair.more")
 }
 
 /// A strip across the top of the content that appears only when the window is not hidden.
-private final class Banner: NSView {
+final class Banner: NSView {
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private var tint = NSColor.systemOrange
@@ -58,7 +59,7 @@ private final class Banner: NSView {
 
 /// The address field of a web window. It draws its own rounded background, so it looks the same
 /// whatever the toolbar of the running macOS version puts behind it.
-private final class AddressBar: NSView {
+final class AddressBar: NSView {
     let field = NSTextField()
     private var width: NSLayoutConstraint!
 
@@ -117,7 +118,7 @@ private final class AddressBar: NSView {
 
 /// One OffAir window: a note or a web page, with the status pill in its toolbar.
 @MainActor
-final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, WKUIDelegate {
+final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavigationDelegate, WKUIDelegate {
     enum Kind { case note, web }
 
     static let helpURL = URL(string: "https://github.com/Remyuu/OffAir#what-it-does-and-what-it-cannot-do")!
@@ -126,6 +127,8 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
     let pane: OffAirWindow
     var onClose: ((PaneController) -> Void)?
     var onStatusChange: ((OffAirStatus) -> Void)?
+    /// Builds the menu behind the "more" button. The app shows no menu bar, so its commands live there.
+    var menuProvider: ((PaneController) -> NSMenu)?
 
     private(set) var textView: OffAirTextView?
     private(set) var webView: OffAirWebView?
@@ -136,6 +139,7 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
     private var bannerHeight: NSLayoutConstraint!
     private let pill = StatusPill()
     private let addressBar = AddressBar()
+    private let moreButton = SymbolButton(symbol: "ellipsis", tip: Strings.tipMore)
     private var addressField: NSTextField { addressBar.field }
     private var emptyState: NSView?
     private var navigationGroup: NSToolbarItemGroup?
@@ -169,6 +173,8 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
 
         pill.target = self
         pill.action = #selector(showDetails)
+        moreButton.target = self
+        moreButton.action = #selector(showMenu)
         pane.onStatusChange = { [weak self] status in self?.statusChanged(status) }
         pane.onClose = { [weak self] in
             guard let self else { return }
@@ -188,11 +194,13 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
 
     /// Gives the address bar what is left of the toolbar after the buttons and the status pill.
     private func fitAddressBar() {
-        addressBar.preferredWidth = root.bounds.width - pill.intrinsicContentSize.width - 300
+        addressBar.preferredWidth = root.bounds.width - pill.intrinsicContentSize.width - 340
     }
 
     func show() {
         pane.show()
+        // A window opened from a script belongs in front even when another app is active.
+        pane.window.orderFrontRegardless()
         focusContent()
     }
 
@@ -302,46 +310,17 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
     // MARK: Filling the window from outside
 
     func setText(_ text: String, fontSize: CGFloat? = nil) {
-        guard let tv = textView else { return }
-        if let fontSize { tv.font = .systemFont(ofSize: fontSize) }
-        tv.string = text
-        tv.needsDisplay = true
+        textView?.setPlainText(text, fontSize: fontSize)
     }
 
     func appendText(_ text: String) {
-        guard let tv = textView, let storage = tv.textStorage else { return }
-        let atEnd = tv.visibleRect.maxY >= tv.bounds.maxY - 4
-        storage.append(NSAttributedString(string: text, attributes: tv.typingAttributes))
-        tv.needsDisplay = true
-        if atEnd { tv.scrollToEndOfDocument(nil) }
+        textView?.appendPlainText(text)
     }
 
     /// Puts a text, RTF or image file into the note.
     @discardableResult
     func insertFile(_ url: URL) -> Bool {
-        guard let tv = textView, let storage = tv.textStorage else { return false }
-        if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image), let image = NSImage(contentsOf: url) {
-            let attachment = NSTextAttachment()
-            attachment.image = image
-            storage.append(NSAttributedString(attachment: attachment))
-        } else if let rich = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) {
-            if url.pathExtension.lowercased() == "txt" || rich.length == 0 || rich.attribute(.font, at: 0, effectiveRange: nil) == nil {
-                storage.append(NSAttributedString(string: rich.string, attributes: tv.typingAttributes))
-            } else {
-                storage.append(rich)
-            }
-        } else {
-            return false
-        }
-        tv.needsDisplay = true
-        return true
-    }
-
-    func saveNote(to url: URL) throws {
-        guard let storage = textView?.textStorage else { return }
-        let range = NSRange(location: 0, length: storage.length)
-        let wrapper = try storage.fileWrapper(from: range, documentAttributes: [.documentType: NSAttributedString.DocumentType.rtfd])
-        try wrapper.write(to: url, options: .atomic, originalContentsURL: nil)
+        textView?.appendFile(url) ?? false
     }
 
     func load(_ url: URL) {
@@ -431,12 +410,17 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
 
     @objc private func togglePin() { setPinned(!isPinned) }
 
+    @objc private func showMenu() {
+        guard let menu = menuProvider?(self) else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: moreButton)
+    }
+
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         switch kind {
-        case .note: return [.flexibleSpace, .status, .pin]
-        case .web: return [.navigation, .reload, .address, .flexibleSpace, .status, .pin]
+        case .note: return [.flexibleSpace, .status, .pin, .more]
+        case .web: return [.navigation, .reload, .address, .flexibleSpace, .status, .pin, .more]
         }
     }
 
@@ -490,6 +474,12 @@ final class PaneController: NSObject, NSToolbarDelegate, WKNavigationDelegate, W
             let item = NSToolbarItem(itemIdentifier: id)
             item.view = addressBar
             item.label = Strings.addressPlaceholder
+            return item
+        case .more:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = moreButton
+            item.label = Strings.tipMore
+            item.visibilityPriority = .high
             return item
         default:
             return nil

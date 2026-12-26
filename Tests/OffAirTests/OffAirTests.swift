@@ -137,6 +137,28 @@ private func makePane(isProtected: Bool = true) -> OffAirWindow {
 }
 
 @MainActor
+@Test func panelKeepsItsLevelAndStyle() {
+    _ = NSApplication.shared
+    let pane = OffAirWindow(contentRect: offScreen, styleMask: [.borderless, .nonactivatingPanel], windowClass: NSPanel.self)
+    pane.window.alphaValue = 0
+    pane.window.ignoresMouseEvents = true
+    pane.window.level = .statusBar
+    pane.window.isMovable = false
+    pane.window.orderFrontRegardless()
+    settle()
+    pane.isProtected = false
+    settle()
+    pane.isProtected = true
+    settle()
+    #expect(pane.window is NSPanel)
+    #expect(pane.window.styleMask.contains(.nonactivatingPanel))
+    #expect(pane.window.level == .statusBar, "a panel's own level survives the replacement")
+    #expect(!pane.window.isMovable)
+    #expect(pane.window.isHiddenFromScreenSharing)
+    pane.window.orderOut(nil)
+}
+
+@MainActor
 @Test func closingIsReportedOnceAndNotOnReplacement() {
     let pane = makePane()
     var closed = 0

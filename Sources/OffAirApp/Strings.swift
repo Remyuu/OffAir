@@ -106,4 +106,25 @@ enum Strings {
     static let tipPin = tr("Keep on top", "保持在最前", "常に手前に表示")
     static let tipStatus = tr("Show protection details", "查看保护详情", "保護の詳細を表示")
     static let savedNoteName = tr("Note", "笔记", "メモ")
+
+    // The island
+    static let chipHidden = tr("Hidden", "已隐藏", "非表示")
+    static let chipVisible = tr("Visible", "共享可见", "共有に表示")
+    static let chipFailing = tr("At risk", "未生效", "保護なし")
+    static let pageNote = tr("Note", "笔记", "メモ")
+    static let pageWeb = tr("Web Page", "网页", "Web ページ")
+    static let tipShowWeb = tr("Show the web page", "切换到网页", "Web ページを表示")
+    static let tipShowNote = tr("Show the note", "切换到笔记", "メモを表示")
+    static let keepOpen = tr("Keep Open", "保持展开", "開いたままにする")
+    static let tipKeepOpen = tr("Keep open", "保持展开", "開いたままにする")
+    static let showStateWhenClosed = tr("Show State Beside the Camera", "在摄像头两侧显示状态", "カメラの両側に状態を表示")
+    static let tipMore = tr("More", "更多", "その他")
+    static let size = tr("Size", "大小", "サイズ")
+    static let sizeSmall = tr("Small", "小", "小")
+    static let sizeMedium = tr("Medium", "中", "中")
+    static let sizeLarge = tr("Large", "大", "大")
+    static let newNoteWindow = tr("New Note Window", "新建笔记窗口", "新規メモウインドウ")
+    static let bannerVisibleIsland = tr("Everyone watching your screen can see this",
+                                        "正在看你屏幕的人看得到这里的内容",
+                                        "画面を見ている全員にこの内容が見えています")
 }

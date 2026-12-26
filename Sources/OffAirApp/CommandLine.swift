@@ -1,13 +1,13 @@
 import AppKit
 
-let offairVersion = "0.1.0"
+let offairVersion = "0.2.0"
 
 let usage = """
-OffAir \(offairVersion) — windows that you can see and your screen share cannot.
+OffAir \(offairVersion) — a place on your screen that you can see and your screen share cannot.
 
 Usage:
-  offair                     Open the app with an empty note.
-  offair show [options] [-]  Show something in a hidden window from a script.
+  offair                     Open the island at the top of the screen.
+  offair show [options] [-]  Show something from a script, in a hidden window or in the island.
   offair doctor [--json]     Check how this macOS handles the window setting.
   offair --version | --help
 
@@ -16,14 +16,16 @@ Options for show:
   --file PATH           Show a text, RTF or image file. Other files (PDF, HTML) open in a web view.
   --url URL             Show a web page.
   --follow              Keep reading standard input and append what arrives.
+  --island              Use the island at the top of the screen instead of a window.
   --frame X,Y,W,H       Place the window, in points from the top-left of the main display.
-  --on-top              Keep the window above other windows.
-  --visible             Start without protection. The window then shows up in screen sharing.
+  --on-top              Keep the window above other windows. With --island: keep the island open.
+  --visible             Start without protection. The content then shows up in screen sharing.
   --read-only           Do not let the text be edited.
   --font-size N         Text size in points.
   --fail-closed         Blank the content whenever the protection cannot be confirmed.
-  --appearance MODE     light or dark. Default: follow the system.
-  --timeout SECONDS     Close the window after this long.
+  --appearance MODE     light or dark, for a window. Default: follow the system.
+  --timeout SECONDS     Close after this long.
+  --cycle SECONDS       With --island: open and close on a timer, to test recorders against the transition.
   --json                Report the verified state as JSON lines on standard output.
 
 Text given on the command line would be visible in the process list, so there is no option
@@ -49,6 +51,10 @@ struct ShowOptions {
     var appearance: NSAppearance.Name?
     var timeout: TimeInterval?
     var json = false
+    /// Show the content in the island instead of a window.
+    var island = false
+    /// Seconds between opening and closing the island on a timer.
+    var cycle: TimeInterval?
 }
 
 enum Command {
@@ -114,6 +120,10 @@ enum CommandLineParser {
             case "--read-only": options.readOnly = true
             case "--fail-closed": options.failClosed = true
             case "--json": options.json = true
+            case "--island": options.island = true
+            case "--cycle":
+                guard let seconds = Double(try value(for: argument)), seconds >= 0.2 else { throw UsageError(description: "--cycle wants a number of seconds, 0.2 or more") }
+                options.cycle = seconds
             case "--font-size":
                 guard let size = Double(try value(for: argument)), size >= 6, size <= 400 else { throw UsageError(description: "--font-size wants a number between 6 and 400") }
                 options.fontSize = CGFloat(size)
@@ -133,6 +143,8 @@ enum CommandLineParser {
         }
         let sources = [options.url != nil, options.file != nil, options.readsStandardInput].filter { $0 }.count
         if sources > 1 { throw UsageError(description: "give only one of --url, --file and standard input") }
+        if options.island, options.frame != nil { throw UsageError(description: "--frame does not apply to --island") }
+        if options.cycle != nil, !options.island { throw UsageError(description: "--cycle needs --island") }
         return options
     }
 }

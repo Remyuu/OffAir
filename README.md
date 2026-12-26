@@ -7,12 +7,12 @@ OffAir keeps a window on your own display while leaving it out of the picture th
 It comes as three things built on the same code:
 
 - **a Swift library** you add to your own Mac app,
-- **an app** with a note window and a web window,
+- **an app** that lives at the top of your screen, around the camera housing, and opens when you point at it,
 - **a command-line tool** that any script or program can drive.
 
-![The note window, hidden from sharing and with protection switched off](docs/images/windows.png)
+![The island closed and open](docs/images/island.png)
 
-*The note window with protection on and off, rendered from the app's own views.*
+*The island closed and open, rendered from the app's own views. On a MacBook the middle of the closed island is where the camera housing sits.*
 
 [中文说明](README.zh-CN.md)
 
@@ -32,6 +32,8 @@ Measured on an Apple silicon MacBook Pro with macOS 27.2.1, sharing the entire s
 | `CGWindowListCreateImage`, `CGDisplayCreateImage` | No |
 | **`CGDisplayStream`** | **Yes** |
 | **`AVCaptureScreenInput`** | **Yes** |
+
+The capture interfaces in this table were measured against the island as well: open, closed, and while it opens and closes. The applications were measured with a plain window carrying the same setting.
 
 So this is not protection against every recorder.
 
@@ -54,7 +56,9 @@ open build/OffAir.app
 
 `scripts/make-app.sh --install` also copies the app to `/Applications` and links the `offair` command. You need macOS 13 or later and the Swift toolchain (Xcode or the Command Line Tools).
 
-Then check it yourself. Type something into the note, press ⇧⌘5 and take a screenshot of the screen: the note is missing from the picture. Do the same with the meeting or streaming software you use.
+OffAir has no Dock icon and adds nothing to the menu bar. Look at the top of the screen: the island opens to introduce itself, then closes around the camera housing.
+
+Then check it yourself. Move the pointer onto the island, press the pin so that it stays open, click into it and type something. Take a screenshot of the screen (⇧⌘3): the island is not in the picture. Do the same with the meeting or streaming software you use.
 
 ```bash
 offair doctor
@@ -64,11 +68,24 @@ reports how your macOS version handles the setting.
 
 ## The app
 
-- **Note window** (⌘N): rich text and images. Type, paste or drop.
-- **Web window** (⇧⌘N): any page, with its own address bar.
-- The capsule in the toolbar shows the state at a glance: green when the window is hidden and the system confirms it, orange when you have switched protection off, red when protection is on but not holding. Click it for details and the switch, or press ⇧⌘H.
-- ⇧⌘T keeps a window above the others.
-- The window title is always "OffAir". Capture software can list window titles, so it never carries your content.
+OffAir is an island at the top of the screen. It has no Dock icon and no menu bar of its own, so the top-left corner keeps showing the app you are working in.
+
+- **Closed**, it is the camera housing made a little wider. The mark on its left is the state: green when the island is hidden and the system confirms it, orange when you have switched protection off, red when protection is on but not holding.
+- **Point at it** and it opens. Move away and it closes. Opening does not touch the keyboard: what you type still goes to the app you are working in.
+- **Click into the text** to type in the island. It keeps the keyboard until you click somewhere else or press Escape, and it does not become the active app while it does.
+- It holds **a note** (rich text and images: type, paste or drop) and **a web page** with its own address bar. The button with the globe switches between them.
+- The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, ordinary note and web windows that are hidden the same way, and Quit.
+- With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N and ⇧⌘N open a note or web window, ⌘Q quits.
+- On a display **without a camera housing** the island is a small pill at the top centre.
+- The title of every window is "OffAir". Capture software can list window titles, so it never carries your content.
+
+![The island with protection switched off, and the details](docs/images/island-states.png)
+
+![The ordinary note window with protection on and off](docs/images/windows.png)
+
+*The island with protection off and its details, and the ordinary note window with protection on and off. All pictures here are rendered from the app's own views.*
+
+The closed island is 36 points wider than the camera housing on each side, and it sits above the menu bar. In an app with enough menus to reach the housing it covers the end of the nearest one. **⋯ › Show State Beside the Camera** switches the two sides off: the closed island is then no wider than the housing, and you find it by pointing at the housing.
 
 The app speaks English, Simplified Chinese and Japanese.
 
@@ -83,9 +100,12 @@ pbpaste | offair show -
 # Keep appending whatever a command prints.
 tail -f build.log | offair show --follow --read-only
 
-# A file or a web page, placed and kept on top.
+# A file or a web page in a window, placed and kept on top.
 offair show --file notes.rtf --frame 1000,80,480,360 --on-top
 offair show --url localhost:3000/admin
+
+# In the island instead of a window, kept open.
+pbpaste | offair show --island --on-top -
 
 # Ask for the verified state as JSON lines.
 echo "launch codes" | offair show --json --fail-closed -
@@ -98,12 +118,14 @@ echo "launch codes" | offair show --json --fail-closed -
 
 A new `status` line is printed whenever the verified state changes. `--fail-closed` blanks the content for as long as the protection cannot be confirmed. There is deliberately no option that takes the text itself: arguments are visible to every process on the machine. `offair --help` lists all options.
 
+`offair show` does not take the keyboard from the app in front when it uses the island. To see how your own recorder copes with the island opening and closing, let it do so on a timer: `offair show --island --cycle 0.5 -`.
+
 ## The library
 
 Add the package:
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.1.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.2.0")
 ```
 
 **Hide a window you already have.** Call this once, before the window is shown.
@@ -134,6 +156,13 @@ pane.show()
 
 pane.isProtected = false    // viewers see it now
 pane.isProtected = true     // hidden again, verified again
+```
+
+It also carries panels and window classes of your own, which is how the island is built:
+
+```swift
+let panel = OffAirWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], windowClass: NSPanel.self)
+panel.window.level = .statusBar
 ```
 
 **Keep menus and dialogs out too.** Context menus, save panels and popovers are separate windows.
@@ -169,7 +198,7 @@ WindowGroup {
 | `scripts` | `make-app.sh` bundles the app, `make-icon.swift` draws its icon. |
 | `docs` | How it works, and what was tested. |
 
-The test windows are fully transparent, so running the tests does not flash anything on your screen.
+The test windows are fully transparent, so running the tests does not flash anything on your screen. One test takes the keyboard for a moment, the way a click into the island does, and gives it back. A test with the real pointer shows an island on screen and only runs when `OFFAIR_POINTER_TEST` is set.
 
 ## License
 

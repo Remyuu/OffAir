@@ -2,11 +2,11 @@ import AppKit
 import OffAir
 import UniformTypeIdentifiers
 
-/// Runs `offair show`: one window filled from the command line, with the verified state reported as JSON lines.
+/// Runs `offair show`: one window, or the island, filled from the command line, with the verified state reported as JSON lines.
 @MainActor
 final class ShowSession {
     private let options: ShowOptions
-    private var pane: PaneController?
+    private var pane: ContentSurface?
     private var undecoded = Data()
     private var lastReported: [String: Any]?
 
@@ -21,10 +21,19 @@ final class ShowSession {
         if options.url != nil { kind = .web }
         if let file = options.file, !ShowSession.fitsInNote(file) { kind = .web }
 
-        let pane = app.openPane(kind, frame: options.frame.map(ShowSession.appKitRect), isProtected: !options.startVisible)
+        let pane: ContentSurface
+        if options.island {
+            let island = app.openIsland(isProtected: !options.startVisible)
+            if options.keepOnTop { island.setPinned(true) } else { island.peek(for: 2) }
+            if let seconds = options.cycle { island.startCycling(every: seconds) }
+            pane = island
+        } else {
+            let window = app.openPane(kind, frame: options.frame.map(ShowSession.appKitRect), isProtected: !options.startVisible)
+            if options.keepOnTop { window.setPinned(true) }
+            pane = window
+        }
         self.pane = pane
         pane.pane.hidesContentWhileFailing = options.failClosed
-        if options.keepOnTop { pane.setPinned(true) }
         if let size = options.fontSize { pane.textView?.font = .systemFont(ofSize: size) }
         if options.readOnly { pane.textView?.isEditable = false }
 
@@ -47,8 +56,9 @@ final class ShowSession {
         }
     }
 
-    func paneClosed(_ closed: PaneController) {
+    func surfaceClosed(_ closed: ContentSurface) {
         guard closed === pane else { return }
+        pane = nil   // reported once, even if the window is closed again while the app quits
         FileHandle.standardInput.readabilityHandler = nil
         emit(["event": "closed"])
     }

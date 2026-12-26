@@ -23,7 +23,8 @@ MainActor.assumeIsolated {
         let app = NSApplication.shared
         let delegate = AppDelegate(show: show)
         app.delegate = delegate
-        app.setActivationPolicy(.regular)
+        // No Dock icon and no menu bar of its own: the top-left corner keeps showing the app you are working in.
+        app.setActivationPolicy(.accessory)
         app.run()
     }
 }

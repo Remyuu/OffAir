@@ -9,12 +9,30 @@ A test window showed a random six-character code. A second, unprotected area nex
 - "Not readable" means the protected code was not found while the unprotected code was. The capture worked and the window was left out.
 - "Readable" means the protected code was found.
 
-The measurements below were taken before the 0.1.0 interface existed, with two kinds of window that carry the same setting OffAir applies, `sharingType = .none`, reported as sharing state `none` by the window server:
+Two rounds of measurements are recorded here.
 
-- a bare test window, used for the applications;
-- an earlier build of the app with a plainer interface, used for the capture interfaces and for the menus.
+- **The windows of OffAir 0.2.0**, the island and the note window, against one variant of each capture interface. This is the next section.
+- **Earlier and wider measurements**, taken before the current interface existed, with two kinds of window that carry the same setting OffAir applies, `sharingType = .none`, reported as sharing state `none` by the window server: a bare test window, used for the applications, and an earlier build of the app with a plainer interface, used for the many variants of the capture interfaces and for the menus. These are the sections after it.
 
-OffAir 0.1.0 reports the same state for its windows; the automated tests and `offair doctor` check that. The capture measurements have not been repeated against the 0.1.0 windows yet.
+## The island and the note window of 0.2.0
+
+Ten capture paths: a ScreenCaptureKit stream in SDR and in HDR, the ScreenCaptureKit screenshot of the display and of a region, `CGWindowListCreateImage`, `CGDisplayCreateImage`, `screencapture`, `screencapture -v`, `CGDisplayStream` and `AVCaptureScreenInput`. The first eight are called "the eight" below, the last two "the two older ones".
+
+| What was on screen | The eight | The two older ones |
+|---|---|---|
+| Note window, protected, next to an unprotected window | Not readable, the unprotected window readable | Readable |
+| Island, open, protected | Not readable | Readable |
+| Island, open, protection switched off | Readable | Readable |
+
+**While the island opens and closes.** The island opened and closed twice a second for three seconds while two streams recorded the area below the menu bar that the open island covers, over a black background. The ScreenCaptureKit stream delivered 55 frames: the content was readable in none of them, and every one of them was black. `CGDisplayStream` delivered 61 frames, with the content readable in 40.
+
+**While the island is closed.** The closed island sits in the menu bar, so these pictures were compared and not kept. Each path captured the island's place twice, once with the island there and once after it had quit. For the ScreenCaptureKit stream and screenshot, `CGDisplayCreateImage` and `screencapture`, the island's two sides did not differ between the two pictures: the mean difference was 0.00 on a scale of 255, and no pixel changed by more than a tenth of the scale. For the two older interfaces 98% of those pixels changed, and the green mark was there.
+
+The island is a non-activating panel above the menu bar, replaced by a new panel whenever protection is switched. The window server reported state `none` for it in every protected case above.
+
+Not covered by a capture: the island on a display without a camera housing, its web page, and its sizes other than the medium one. How the island looks while it opens and closes was checked by recording it through `CGDisplayStream`.
+
+Pointing at the island and clicking into it were exercised by the automated tests: hover with the real pointer, by putting an island where the pointer already was, and clicks by handing the events to the window directly. Nobody has operated the island by hand yet.
 
 ## Capture interfaces
 
@@ -53,7 +71,7 @@ The Teams result is one person's observation, without a recording. The Zoom resu
 
 ## Other windows of the app
 
-Measured with the earlier build. The views in 0.1.0 build their menus the same way, and a test checks that the menu holds editing commands only.
+Measured with the earlier build. The views in the current version build their menus the same way, and a test checks that the menu holds editing commands only. The island's "⋯" menu holds commands only, none of your content, and was not measured with a capture.
 
 | Case | Result |
 |---|---|
@@ -74,4 +92,5 @@ Removing the force-click gesture, switching off correction bubbles and hiding th
 - Firefox and Edge.
 - Input method candidate windows, drag images, picture-in-picture.
 - Images as content in the current window design.
+- The island with a real hand on the pointer and the keyboard, and on a display without a camera housing.
 - External displays and AirPlay.

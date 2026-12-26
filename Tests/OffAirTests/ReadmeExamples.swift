@@ -30,6 +30,13 @@ private func aWindowYouCanSwitch(_ myView: NSView) -> OffAirWindow {
 }
 
 @MainActor
+private func aPanelOfYourOwn(_ frame: NSRect) -> OffAirWindow {
+    let panel = OffAirWindow(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], windowClass: NSPanel.self)
+    panel.window.level = .statusBar
+    return panel
+}
+
+@MainActor
 private func keepMenusAndDialogsOut(_ mainWindow: NSWindow) {
     OffAirGuard.shared.start()
     OffAirGuard.shared.exclude(mainWindow)

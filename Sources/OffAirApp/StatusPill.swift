@@ -25,6 +25,15 @@ extension OffAirStatus.Level {
         case .failing: return Strings.pillFailing
         }
     }
+
+    /// One word, for the narrow space beside the camera housing.
+    var chipLabel: String {
+        switch self {
+        case .hidden: return Strings.chipHidden
+        case .visible: return Strings.chipVisible
+        case .failing: return Strings.chipFailing
+        }
+    }
 }
 
 /// The capsule in the toolbar that says, at a glance, whether the window is hidden. Click it for details.
@@ -34,6 +43,11 @@ extension OffAirStatus.Level {
 /// while you present. The status has to stay readable then.
 final class StatusPill: NSControl {
     var level: OffAirStatus.Level = .hidden { didSet { refresh() } }
+
+    /// Use the one-word label. The island sets this.
+    var isCompact = false { didSet { refresh() } }
+
+    private var label: String { isCompact ? level.chipLabel : level.shortLabel }
 
     private var hovering = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
@@ -61,7 +75,7 @@ final class StatusPill: NSControl {
     }
 
     private var textSize: NSSize {
-        (level.shortLabel as NSString).size(withAttributes: [.font: StatusPill.font])
+        (label as NSString).size(withAttributes: [.font: StatusPill.font])
     }
 
     override var intrinsicContentSize: NSSize {
@@ -87,7 +101,7 @@ final class StatusPill: NSControl {
         }
 
         let color = dark ? NSColor(white: 1, alpha: 0.92) : NSColor(white: 0, alpha: 0.82)
-        let text = level.shortLabel as NSString
+        let text = label as NSString
         let size = textSize
         text.draw(at: NSPoint(x: StatusPill.leading + StatusPill.iconWidth + StatusPill.gap, y: capsule.midY - size.height / 2),
                   withAttributes: [.font: StatusPill.font, .foregroundColor: color])
