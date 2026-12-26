@@ -1,0 +1,156 @@
+# Names that scripts/make-app.sh refuses for the app and for its command, whether or not
+# the software is on this Mac. One name on a line; capitals do not matter.
+#
+# The list cannot be complete. The rule it stands for is: a name of your own, not the name
+# of a macOS system process and not the name of another company's software.
+
+# macOS
+macOS
+Apple
+kernel_task
+launchd
+WindowServer
+loginwindow
+SystemUIServer
+ControlCenter
+Control Center
+NotificationCenter
+Notification Center
+Spotlight
+Dock
+Finder
+Siri
+Safari
+Xcode
+Terminal
+Console
+Activity Monitor
+System Settings
+System Preferences
+Keychain Access
+Screen Sharing
+Screenshot
+screencapture
+screencaptureui
+QuickTime Player
+replayd
+mds
+mds_stores
+mdworker
+mdworker_shared
+cfprefsd
+coreaudiod
+coreservicesd
+launchservicesd
+distnoted
+trustd
+securityd
+opendirectoryd
+configd
+powerd
+bluetoothd
+airportd
+locationd
+notifyd
+logd
+syslogd
+tccd
+sandboxd
+runningboardd
+nsurlsessiond
+UserEventAgent
+universalaccessd
+sharingd
+rapportd
+cloudd
+apsd
+mDNSResponder
+hidd
+fseventsd
+diskarbitrationd
+softwareupdated
+XProtect
+
+# Meetings and messaging
+Zoom
+zoom.us
+Zoom Workplace
+Microsoft Teams
+Teams
+MSTeams
+Skype
+Webex
+Cisco Webex
+Google Meet
+Slack
+Discord
+Telegram
+WhatsApp
+Signal
+LINE
+WeChat
+微信
+QQ
+TIM
+WeCom
+企业微信
+DingTalk
+钉钉
+Feishu
+飞书
+Lark
+Tencent Meeting
+腾讯会议
+VooV
+VooV Meeting
+
+# Browsers
+Google Chrome
+Chrome
+Chromium
+Firefox
+Microsoft Edge
+Edge
+Opera
+Brave
+Brave Browser
+Arc
+
+# Recording and streaming
+OBS
+OBS Studio
+Streamlabs
+Twitch
+Loom
+
+# Other widely used software
+Microsoft Word
+Word
+Microsoft Excel
+Excel
+Microsoft PowerPoint
+PowerPoint
+Microsoft Outlook
+Outlook
+Microsoft OneNote
+OneNote
+OneDrive
+Visual Studio Code
+Code
+Electron
+Notion
+Figma
+Spotify
+Dropbox
+Google Drive
+1Password
+Steam
+Photoshop
+Adobe Photoshop
+Acrobat
+Adobe Acrobat
+TeamViewer
+AnyDesk
+Docker
+Parallels Desktop
+VMware Fusion

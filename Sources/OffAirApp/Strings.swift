@@ -19,14 +19,46 @@ enum Strings {
         }
     }
 
-    static let appName = "OffAir"
+    /// The project's own name. A build under another name still says where it comes from.
+    static let projectName = "OffAir"
+    static let projectURL = URL(string: "https://github.com/Remyuu/OffAir")!
+
+    /// The name the app shows in its menu, its About panel and its window titles: the name of its bundle.
+    /// `scripts/make-app.sh` can give the bundle another name. Without a bundle, as under tests, it is "OffAir".
+    static let appName = appName(from: bundleInfo(executable: Bundle.main.executableURL))
+
+    /// The Info.plist of the app bundle that holds the executable. `Bundle.main` does not find it when the
+    /// executable was started through a link, and the command that `make-app.sh --install` sets up is a link.
+    static func bundleInfo(executable: URL?) -> [String: Any]? {
+        if let macOS = executable?.resolvingSymlinksInPath().deletingLastPathComponent(), macOS.lastPathComponent == "MacOS" {
+            let contents = macOS.deletingLastPathComponent()
+            if contents.lastPathComponent == "Contents", let info = Bundle(url: contents.deletingLastPathComponent())?.infoDictionary {
+                return info
+            }
+        }
+        return Bundle.main.infoDictionary
+    }
+
+    static func appName(from info: [String: Any]?) -> String {
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let name = (info?[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+        }
+        return projectName
+    }
+
+    /// One line that says what this build is, whatever it is called.
+    static func identity(appName: String = appName) -> String {
+        appName == projectName ? "\(projectName) \(offairVersion)" : "\(appName), built from \(projectName) \(offairVersion)"
+    }
+
+    static let builtFrom = tr("Built from \(projectName)", "基于 \(projectName) 构建", "\(projectName) をもとにビルド")
 
     // Menus
-    static let about = tr("About OffAir", "关于 OffAir", "OffAir について")
-    static let hideApp = tr("Hide OffAir", "隐藏 OffAir", "OffAir を隠す")
+    static let about = tr("About \(appName)", "关于 \(appName)", "\(appName) について")
+    static let hideApp = tr("Hide \(appName)", "隐藏 \(appName)", "\(appName) を隠す")
     static let hideOthers = tr("Hide Others", "隐藏其他", "ほかを隠す")
     static let showAll = tr("Show All", "全部显示", "すべてを表示")
-    static let quit = tr("Quit OffAir", "退出 OffAir", "OffAir を終了")
+    static let quit = tr("Quit \(appName)", "退出 \(appName)", "\(appName) を終了")
     static let file = tr("File", "文件", "ファイル")
     static let newNote = tr("New Note", "新建笔记", "新規メモ")
     static let newWeb = tr("New Web Window", "新建网页窗口", "新規 Web ウインドウ")

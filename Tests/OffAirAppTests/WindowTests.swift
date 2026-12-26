@@ -49,7 +49,8 @@ private func snapshot(view: NSView, _ name: String) throws {
     pane.pane.refreshStatus()
     #expect(pane.pane.status.level == .hidden)
     #expect(pane.pane.window.isHiddenFromScreenSharing)
-    #expect(pane.pane.window.title == "OffAir", "the title must not carry content")
+    #expect(pane.pane.window.title == Strings.appName, "the title is the fixed app name")
+    #expect(!pane.pane.window.title.contains("Talking points"), "the title must not carry content")
     try snapshot(pane.pane.window, "note-hidden")
 
     pane.setProtected(false)
@@ -147,4 +148,43 @@ private func snapshot(view: NSView, _ name: String) throws {
     #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--url", "example.com", "-"]) }
     #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--text", "secret"]) }
     if case .app = try CommandLineParser.parse(["-NSDocumentRevisionsDebugMode", "YES"]) {} else { Issue.record("unknown arguments should open the app") }
+}
+
+@Test func theNameComesFromTheBundle() {
+    #expect(Strings.appName(from: nil) == "OffAir")
+    #expect(Strings.appName(from: [:]) == "OffAir")
+    #expect(Strings.appName(from: ["CFBundleName": "Scratchpad"]) == "Scratchpad")
+    #expect(Strings.appName(from: ["CFBundleDisplayName": "Pad", "CFBundleName": "Scratchpad"]) == "Pad")
+    #expect(Strings.appName(from: ["CFBundleDisplayName": "  ", "CFBundleName": "Scratchpad"]) == "Scratchpad")
+    #expect(Strings.appName(from: ["CFBundleName": 7]) == "OffAir")
+}
+
+@Test func theNameIsFoundThroughALinkToTheExecutable() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("offair-test-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let macOS = folder.appendingPathComponent("Scratchpad.app/Contents/MacOS")
+    try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+    let executable = macOS.appendingPathComponent("Scratchpad")
+    try Data().write(to: executable)
+    let info: NSDictionary = ["CFBundleName": "Scratchpad", "CFBundleIdentifier": "com.example.scratchpad"]
+    try info.write(to: macOS.deletingLastPathComponent().appendingPathComponent("Info.plist"))
+    let link = folder.appendingPathComponent("pad")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: executable)
+
+    #expect(Strings.appName(from: Strings.bundleInfo(executable: executable)) == "Scratchpad")
+    #expect(Strings.appName(from: Strings.bundleInfo(executable: link)) == "Scratchpad")
+}
+
+@MainActor
+@Test func aBuildUnderAnotherNameSaysWhatItIsBuiltFrom() {
+    #expect(Strings.identity(appName: "OffAir") == "OffAir \(offairVersion)")
+    #expect(Strings.identity(appName: "Scratchpad") == "Scratchpad, built from OffAir \(offairVersion)")
+
+    let own = AppDelegate.aboutCredits(appName: "OffAir")
+    #expect(own.string == "github.com/Remyuu/OffAir")
+    #expect(own.attribute(.link, at: 0, effectiveRange: nil) as? URL == Strings.projectURL)
+
+    let renamed = AppDelegate.aboutCredits(appName: "Scratchpad")
+    #expect(renamed.string.contains("OffAir\n"))
+    #expect(renamed.string.hasSuffix("github.com/Remyuu/OffAir"))
 }

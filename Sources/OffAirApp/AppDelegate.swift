@@ -181,7 +181,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func showAbout() {
         Foreground.take()
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: offairVersion, .version: ""])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationVersion: offairVersion, .version: "", .credits: AppDelegate.aboutCredits(appName: Strings.appName),
+        ])
+    }
+
+    /// The About panel links to the project. A build under another name also says what it is built from.
+    static func aboutCredits(appName: String) -> NSAttributedString {
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        let plain: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.labelColor, .paragraphStyle: centered,
+        ]
+        let credits = NSMutableAttributedString()
+        if appName != Strings.projectName {
+            credits.append(NSAttributedString(string: Strings.builtFrom + "\n", attributes: plain))
+        }
+        var link = plain
+        link[.link] = Strings.projectURL
+        let shown = (Strings.projectURL.host ?? "") + Strings.projectURL.path
+        credits.append(NSAttributedString(string: shown, attributes: link))
+        return credits
     }
 
     @objc private func openHelp() { NSWorkspace.shared.open(PaneController.helpURL) }

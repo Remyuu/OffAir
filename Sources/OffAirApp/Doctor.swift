@@ -51,6 +51,8 @@ enum Doctor {
 
         if json {
             let object: [String: Any] = [
+                "app": Strings.appName,
+                "offair": offairVersion,
                 "macos": version,
                 "hide_once": name(once),
                 "hide_again_same_window": name(again),
@@ -62,6 +64,7 @@ enum Doctor {
             }
         } else {
             func mark(_ pass: Bool) -> String { pass ? "ok  " : "FAIL" }
+            print(Strings.identity())
             print("macOS \(version)")
             print("")
             print("\(mark(once == none))  hide a window once                   window server reports: \(name(once))")

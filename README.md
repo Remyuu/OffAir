@@ -77,7 +77,7 @@ OffAir is an island at the top of the screen. It has no Dock icon and no menu ba
 - The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, ordinary note and web windows that are hidden the same way, and Quit.
 - With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N and ⇧⌘N open a note or web window, ⌘Q quits.
 - On a display **without a camera housing** the island is a small pill at the top centre.
-- The title of every window is "OffAir". Capture software can list window titles, so it never carries your content.
+- The title of every window is the name of the app, never your content: capture software can list window titles.
 
 ![The island with protection switched off, and the details](docs/images/island-states.png)
 
@@ -88,6 +88,38 @@ OffAir is an island at the top of the screen. It has no Dock icon and no menu ba
 The closed island is 36 points wider than the camera housing on each side, and it sits above the menu bar. In an app with enough menus to reach the housing it covers the end of the nearest one. **⋯ › Show State Beside the Camera** switches the two sides off: the closed island is then no wider than the housing, and you find it by pointing at the housing.
 
 The app speaks English, Simplified Chinese and Japanese.
+
+## Name and icon
+
+OffAir has no Dock icon and no menu bar, but it is an ordinary process. Like every running program it is listed in Activity Monitor, under the name and the icon of its bundle.
+
+You choose both when you build the app:
+
+```bash
+OFFAIR_APP_NAME="Scratchpad" OFFAIR_ICON=~/scratchpad.icns scripts/make-app.sh --install
+```
+
+| Variable | What it sets | Default |
+|---|---|---|
+| `OFFAIR_APP_NAME` | The name of the app, of its bundle and of its executable. Activity Monitor, Finder and `ps` show it, and so do the app's menu, its About panel and the titles of its windows. | `OffAir` |
+| `OFFAIR_ICON` | The icon, an `.icns` file. | the icon of this project |
+| `OFFAIR_BUNDLE_ID` | The bundle identifier. The app keeps its settings under it. | `io.github.remyuu.offair` |
+| `OFFAIR_COMMAND` | The name of the command that `--install` links. | `offair` |
+
+**The name and the icon must be your own.** They must not be those of a macOS system process or of another company's software. A borrowed name is there to mislead whoever reads the list of processes, and OffAir is not for that. The script refuses what it can recognise:
+
+- the name, the executable name or the identifier of an application that is already on this Mac,
+- the name of a macOS system process or command, and an identifier that starts with `com.apple`,
+- the names in [`scripts/reserved-names.txt`](scripts/reserved-names.txt), a list of widely used software,
+- an icon file that sits inside another application or in a system folder.
+
+It cannot recognise everything, and the rule holds where it cannot.
+
+**The process is not hidden, and a renamed app still says what it is.** It stays in Activity Monitor and in `ps` like any other program, and OffAir will not try to change that. Its About panel and its `doctor` command say that it is built from OffAir, and its `Info.plist` carries an `OffAirVersion` key.
+
+`--install` replaces an app or a command only when an earlier run of the script put it there. When you start the app through the command, `ps` shows the path of the command as well.
+
+If you add the library to an app of your own, none of this applies: the process runs under your app's name and icon.
 
 ## The command line
 
@@ -125,7 +157,7 @@ A new `status` line is printed whenever the verified state changes. `--fail-clos
 Add the package:
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.2.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.3.0")
 ```
 
 **Hide a window you already have.** Call this once, before the window is shown.

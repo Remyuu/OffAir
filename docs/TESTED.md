@@ -34,6 +34,14 @@ Not covered by a capture: the island on a display without a camera housing, its 
 
 Pointing at the island and clicking into it were exercised by the automated tests: hover with the real pointer, by putting an island where the pointer already was, and clicks by handing the events to the window directly. Nobody has operated the island by hand yet.
 
+## Name and icon of 0.3.0
+
+The app was built under the name Scratchpad on the test machine and started. `lsappinfo` reported the name Scratchpad for it and `ps` the process name Scratchpad. Started through a linked command, the process name was the same and `ps` also showed the path of the link. `doctor` answered "Scratchpad, built from OffAir 0.3.0", through the link as well. The text of the About panel is checked by a test; nobody opened the panel, and nobody looked at the renamed app in Activity Monitor.
+
+`make-app.sh` was run with 39 names, identifiers, command names and icons that it must refuse, and refused each: malformed values, system processes, applications on the test machine by file name, by executable name and by identifier, names from the list, and icons inside other applications, directly and through a link. Names with `&`, `<` and Chinese characters built into valid bundles.
+
+`--install` was run in a scratch folder in place of `/Applications`, with stand-ins for other software. It replaced its own earlier builds and a link of its own, and left alone an app of the same name, an app of the same name and identifier, a file and a link of the command's name, and commands that exist elsewhere on the machine.
+
 ## Capture interfaces
 
 One recording program, one capture path at a time, with text and with a web page as content. Both gave the same result.
