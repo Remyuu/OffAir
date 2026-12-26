@@ -275,6 +275,28 @@ private func texts(in view: NSView) -> [String] {
     settle()
     #expect(island.tools.map(\.id) == ["note", "web", "chat"])
 
+    // The pictures in the README: the island with the three tools the app comes with.
+    try snapshot(island.pane.window.contentView, "island-closed-three")
+    island.setPinned(true)
+    settle()
+    island.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date\n3. Ask Dana about the contract", fontSize: nil)
+    settle()
+    try snapshot(island.pane.window.contentView, "island-open-three")
+
+    island.setProtected(false)
+    settle()
+    island.setText("Do not mention the launch date", fontSize: nil)
+    settle()
+    try snapshot(island.pane.window.contentView, "island-open-visible-three")
+    island.setProtected(true)
+    settle()
+
+    island.setDetailsShown(true)
+    settle()
+    try snapshot(island.pane.window.contentView, "island-open-details-three")
+    island.setDetailsShown(false)
+    settle()
+
     island.showTool("chat")
     island.setPinned(true)
     settle(0.6)

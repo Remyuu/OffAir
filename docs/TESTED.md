@@ -54,6 +54,22 @@ In 0.4.0 the note and the web page became tools, and the island and the windows 
 
 Not checked: this version was not started on screen, and nobody has operated it by hand. The panels of Insert File and Save Note As were not opened. No shortcut was pressed on a keyboard. The button of an island that holds more than two tools has a test and no picture.
 
+## Models of 0.5.0
+
+In 0.5.0 a tool can ask a model. The app comes with an AI chat tool and with two services, the Claude API and the OpenAI API; the settings window holds a key and a model for each. No capture was repeated for it. The island and the windows are the same `OffAirWindow` as before.
+
+**Build and tests.** `swift build` finished with no errors or warnings. `scripts/test.sh` ran 60 tests in each of English, Simplified Chinese and Japanese; all passed. Three tests are left out unless asked for: the one with the real pointer, the one that takes the keyboard, and the one that uses the keychain. The output had no layout warnings.
+
+**Pictures.** The tests draw thirty pictures of the island, the windows, the chat and the settings. The twenty pictures of 0.4.0 were compared pixel by pixel with those of 0.4.0, in the three languages, and were the same. Six are new: `chat-empty`, `chat-answered`, `island-open-chat-empty`, `island-open-chat`, `settings-empty` and `settings`. All six were looked at in English, the settings window also in Simplified Chinese and Japanese, and the island with the chat in Japanese: no text overlaps or is squeezed. With no key stored, the space under the Check button is larger than with a key stored. Four more pictures show the island with all three tools, for the README. Its closed shape is the same with two or three tools.
+
+**Requests.** No request from OffAir has gone to either service. The tests put a transport in place of the network that answers from memory. They check the request each service receives: the address, the headers, the API version, the model, the system instruction, the earlier turns, a picture, the effort setting, the output limit, and that the key is in the header and nowhere in the body. They check how a streamed answer is read piece by piece, that no character is torn where a piece ends, and that thinking is not part of the answer. They check refusals, an answer cut off at the length limit, errors before and after the answer has started, an interrupted stream, and that a request without a key is never sent. The key check asks for the list of models.
+
+**Chat and settings.** With a provider that answers from a script, the chat writes the answer as it arrives, carries the earlier turns into the next question, drops what a service wrote before it refused, keeps an answer cut off at the length limit and marks it, gives the question back when a request fails, and stops an answer when told to. The island keeps the chat hidden from sharing according to the window server. An answer already on its way when the island closes still arrives, and nothing new is asked. The settings window stores a key in memory, empties the field and shows only that a key is stored; no view and no setting holds the key. Its controls were sent actions directly, not clicked: storing, checking, changing the model, choosing the service and removing the key.
+
+**The keychain.** The keychain test was run on its own with `OFFAIR_KEYCHAIN_TEST=1` and passed. It wrote a temporary entry under a service name of its own into the login keychain, read it, changed it and removed it. The app's own entries were not used.
+
+Not checked: this version was not started on screen, and nobody has operated it by hand. No request was sent with a real key to either service, so the request formats and the streamed answers are untried against the real services. The key was never stored or read through the app's own keychain entries. The island's input field was not clicked to take the keyboard, and Return was not pressed on a keyboard. The model list of the settings was not opened with a click, and the chat's stop button was not clicked.
+
 ## Capture interfaces
 
 One recording program, one capture path at a time, with text and with a web page as content. Both gave the same result.

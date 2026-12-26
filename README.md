@@ -259,7 +259,7 @@ Tools of your own reach the same models through `context.ai`. [docs/AI.md](docs/
 | `scripts` | `make-app.sh` bundles the app, `make-icon.swift` draws its icon. |
 | `docs` | How it works, what was tested, how to write a tool, and how the models are reached. |
 
-The test windows are fully transparent, so running the tests does not flash anything on your screen, and none of them takes the keyboard. Two tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen.
+The test windows are fully transparent, so running the tests does not flash anything on your screen. Three tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen. `OFFAIR_KEYCHAIN_TEST=1` adds the one that writes a temporary entry of its own into your login keychain, reads it, changes it and removes it; a locked keychain asks for its password.
 
 ## License
 
