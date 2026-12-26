@@ -7,13 +7,17 @@ let package = Package(
     products: [
         // The API: add this to your own app.
         .library(name: "OffAir", targets: ["OffAir"]),
-        // The ready-made app and command-line tool, built on the library.
+        // The toolbox: what a tool is, and what a host that shows tools gives it.
+        .library(name: "OffAirKit", targets: ["OffAirKit"]),
+        // The ready-made app and command-line tool, built on both.
         .executable(name: "offair", targets: ["OffAirApp"]),
     ],
     targets: [
         .target(name: "OffAir"),
-        .executableTarget(name: "OffAirApp", dependencies: ["OffAir"]),
+        .target(name: "OffAirKit", dependencies: ["OffAir"]),
+        .executableTarget(name: "OffAirApp", dependencies: ["OffAir", "OffAirKit"]),
         .testTarget(name: "OffAirTests", dependencies: ["OffAir"]),
-        .testTarget(name: "OffAirAppTests", dependencies: ["OffAirApp"]),
+        .testTarget(name: "OffAirKitTests", dependencies: ["OffAir", "OffAirKit"]),
+        .testTarget(name: "OffAirAppTests", dependencies: ["OffAirApp", "OffAirKit"]),
     ]
 )

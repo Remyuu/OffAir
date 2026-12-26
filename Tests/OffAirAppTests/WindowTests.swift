@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OffAir
+import OffAirKit
 import Testing
 @testable import OffAirApp
 
@@ -15,10 +16,10 @@ private func settle(_ seconds: TimeInterval = 0.3) {
 }
 
 @MainActor
-private func makePane(_ kind: PaneController.Kind, size: NSSize, dark: Bool = false) -> PaneController {
+private func makePane(_ tool: OffAirTool.Type, size: NSSize, dark: Bool = false) -> PaneController {
     let app = NSApplication.shared
     app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    let pane = PaneController(kind: kind, frame: NSRect(origin: NSPoint(x: 200, y: 200), size: size))
+    let pane = PaneController(tool: tool, frame: NSRect(origin: NSPoint(x: 200, y: 200), size: size))
     pane.pane.window.alphaValue = 0
     pane.pane.window.ignoresMouseEvents = true
     pane.pane.window.orderFrontRegardless()
@@ -43,7 +44,7 @@ private func snapshot(view: NSView, _ name: String) throws {
 
 @MainActor
 @Test func noteWindowFollowsTheProtectionState() throws {
-    let pane = makePane(.note, size: NSSize(width: 480, height: 340))
+    let pane = makePane(NoteTool.self, size: NSSize(width: 480, height: 340))
     defer { pane.pane.window.orderOut(nil) }
     pane.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date\n3. Ask Dana about the contract")
     pane.pane.refreshStatus()
@@ -70,11 +71,11 @@ private func snapshot(view: NSView, _ name: String) throws {
 
 @MainActor
 @Test func emptyNoteAndWebWindowsBuild() throws {
-    let note = makePane(.note, size: NSSize(width: 480, height: 340))
+    let note = makePane(NoteTool.self, size: NSSize(width: 480, height: 340))
     try snapshot(note.pane.window, "note-empty")
     note.pane.window.orderOut(nil)
 
-    let web = makePane(.web, size: NSSize(width: 860, height: 480))
+    let web = makePane(WebTool.self, size: NSSize(width: 860, height: 480))
     #expect(web.webView != nil)
     #expect(web.pane.window.isHiddenFromScreenSharing)
     try snapshot(web.pane.window, "web-empty")
@@ -86,7 +87,7 @@ private func snapshot(view: NSView, _ name: String) throws {
     try snapshot(web.pane.window, "web-wide")
     web.pane.window.orderOut(nil)
 
-    let dark = makePane(.note, size: NSSize(width: 480, height: 340), dark: true)
+    let dark = makePane(NoteTool.self, size: NSSize(width: 480, height: 340), dark: true)
     dark.setText("Talking points\n\n1. Q3 numbers are not final\n2. Do not mention the launch date")
     try snapshot(dark.pane.window, "note-hidden-dark")
     dark.pane.window.orderOut(nil)
@@ -131,11 +132,11 @@ private func snapshot(view: NSView, _ name: String) throws {
 }
 
 @Test func addressesAreCompleted() {
-    #expect(PaneController.url(fromUserInput: "example.com/a")?.absoluteString == "https://example.com/a")
-    #expect(PaneController.url(fromUserInput: "localhost:3000")?.absoluteString == "http://localhost:3000")
-    #expect(PaneController.url(fromUserInput: "http://example.com")?.absoluteString == "http://example.com")
-    #expect(PaneController.url(fromUserInput: "/tmp/a.pdf")?.isFileURL == true)
-    #expect(PaneController.url(fromUserInput: "   ") == nil)
+    #expect(WebTool.url(fromUserInput: "example.com/a")?.absoluteString == "https://example.com/a")
+    #expect(WebTool.url(fromUserInput: "localhost:3000")?.absoluteString == "http://localhost:3000")
+    #expect(WebTool.url(fromUserInput: "http://example.com")?.absoluteString == "http://example.com")
+    #expect(WebTool.url(fromUserInput: "/tmp/a.pdf")?.isFileURL == true)
+    #expect(WebTool.url(fromUserInput: "   ") == nil)
 }
 
 @Test func showOptionsAreParsed() throws {

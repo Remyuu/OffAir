@@ -1,5 +1,6 @@
 import AppKit
 import OffAir
+import OffAirKit
 import UniformTypeIdentifiers
 
 /// Runs `offair show`: one window, or the island, filled from the command line, with the verified state reported as JSON lines.
@@ -17,9 +18,9 @@ final class ShowSession {
     func start(in app: AppDelegate) {
         if let name = options.appearance { NSApp.appearance = NSAppearance(named: name) }
 
-        var kind = PaneController.Kind.note
-        if options.url != nil { kind = .web }
-        if let file = options.file, !ShowSession.fitsInNote(file) { kind = .web }
+        // An address, or a file a note cannot hold, goes to the web page. Everything else goes to the note.
+        var asWebPage = options.url != nil
+        if let file = options.file, !ShowSession.fitsInNote(file) { asWebPage = true }
 
         let pane: ContentSurface
         if options.island {
@@ -28,19 +29,20 @@ final class ShowSession {
             if let seconds = options.cycle { island.startCycling(every: seconds) }
             pane = island
         } else {
-            let window = app.openPane(kind, frame: options.frame.map(ShowSession.appKitRect), isProtected: !options.startVisible)
+            let tool: OffAirTool.Type = asWebPage ? WebTool.self : NoteTool.self
+            let window = app.openPane(tool, frame: options.frame.map(ShowSession.appKitRect), isProtected: !options.startVisible)
             if options.keepOnTop { window.setPinned(true) }
             pane = window
         }
         self.pane = pane
         pane.pane.hidesContentWhileFailing = options.failClosed
-        if let size = options.fontSize { pane.textView?.font = .systemFont(ofSize: size) }
-        if options.readOnly { pane.textView?.isEditable = false }
+        if let size = options.fontSize { pane.textReceiver(bringToFront: false)?.setFontSize(size) }
+        if options.readOnly, let note = pane.textReceiver(bringToFront: false) { note.isEditable = false }
 
         if let url = options.url {
             pane.load(url)
         } else if let file = options.file {
-            if kind == .web { pane.load(file) } else { pane.insertFile(file) }
+            if asWebPage { pane.load(file) } else { pane.insertFile(file) }
         } else if options.readsStandardInput {
             readStandardInput()
         }

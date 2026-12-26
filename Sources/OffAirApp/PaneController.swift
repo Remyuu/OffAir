@@ -1,14 +1,10 @@
 import AppKit
 import OffAir
-import UniformTypeIdentifiers
-import WebKit
+import OffAirKit
 
 private extension NSToolbarItem.Identifier {
     static let status = NSToolbarItem.Identifier("offair.status")
     static let pin = NSToolbarItem.Identifier("offair.pin")
-    static let navigation = NSToolbarItem.Identifier("offair.navigation")
-    static let reload = NSToolbarItem.Identifier("offair.reload")
-    static let address = NSToolbarItem.Identifier("offair.address")
     static let more = NSToolbarItem.Identifier("offair.more")
 }
 
@@ -57,100 +53,53 @@ final class Banner: NSView {
     }
 }
 
-/// The address field of a web window. It draws its own rounded background, so it looks the same
-/// whatever the toolbar of the running macOS version puts behind it.
-final class AddressBar: NSView {
-    let field = NSTextField()
-    private var width: NSLayoutConstraint!
-
-    /// The toolbar does not squeeze custom views, it moves them into its overflow menu. So the
-    /// window tells the bar how wide it may be.
-    var preferredWidth: CGFloat = 340 {
-        didSet { width.constant = min(560, max(AddressBar.minimumWidth, preferredWidth)) }
-    }
-
-    static let minimumWidth: CGFloat = 140
-
-    var placeholder = "" { didSet { needsDisplay = true } }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.font = .systemFont(ofSize: 12.5)
-        field.lineBreakMode = .byTruncatingTail
-        field.usesSingleLineMode = true
-        field.cell?.isScrollable = true
-        field.cell?.sendsActionOnEndEditing = false
-        field.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(field)
-        width = widthAnchor.constraint(equalToConstant: 340)
-        NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            field.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(equalToConstant: 26),
-            width,
-        ])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    /// Fixed colours, for the same reason as in `StatusPill`: the toolbar must not restyle them.
-    override func updateLayer() {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        layer?.cornerRadius = 8
-        layer?.cornerCurve = .continuous
-        layer?.backgroundColor = (dark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.06)).cgColor
-        field.textColor = dark ? NSColor(white: 1, alpha: 0.92) : NSColor(white: 0, alpha: 0.85)
-        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
-            .font: NSFont.systemFont(ofSize: 12.5),
-            .foregroundColor: dark ? NSColor(white: 1, alpha: 0.45) : NSColor(white: 0, alpha: 0.40),
-        ])
-    }
-
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
-}
-
-/// One OffAir window: a note or a web page, with the status pill in its toolbar.
+/// One OffAir window: a single tool, with the status pill in its toolbar.
 @MainActor
-final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavigationDelegate, WKUIDelegate {
-    enum Kind { case note, web }
-
+final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     static let helpURL = URL(string: "https://github.com/Remyuu/OffAir#what-it-does-and-what-it-cannot-do")!
 
-    let kind: Kind
+    let manifest: ToolManifest
+    let tool: OffAirTool
     let pane: OffAirWindow
     var onClose: ((PaneController) -> Void)?
     var onStatusChange: ((OffAirStatus) -> Void)?
     /// Builds the menu behind the "more" button. The app shows no menu bar, so its commands live there.
     var menuProvider: ((PaneController) -> NSMenu)?
 
-    private(set) var textView: OffAirTextView?
-    private(set) var webView: OffAirWebView?
     private(set) var isPinned = false
 
+    var currentTool: OffAirTool? { tool }
+    /// A tool that is declared visible stays visible: its window cannot be hidden from screen sharing.
+    var canHide: Bool { manifest.surface == .hidden }
+
+    /// The text view of a note window and the web view of a web window.
+    var textView: OffAirTextView? { (tool as? NoteTool)?.textView }
+    var webView: OffAirWebView? { (tool as? WebTool)?.webView }
+
+    private let link: HostSurface
     private let root = NSView()
     private let banner = Banner()
     private var bannerHeight: NSLayoutConstraint!
     private let pill = StatusPill()
-    private let addressBar = AddressBar()
     private let moreButton = SymbolButton(symbol: "ellipsis", tip: Strings.tipMore)
-    private var addressField: NSTextField { addressBar.field }
-    private var emptyState: NSView?
-    private var navigationGroup: NSToolbarItemGroup?
+    /// What the tool puts into the toolbar, in front of the window's own items.
+    private var toolItems: [NSToolbarItem] = []
     private var pinItem: NSToolbarItem?
     private var popover: NSPopover?
+    private var isActive = false
 
-    /// - Parameter frame: The outer frame of the window, in AppKit screen coordinates.
-    init(kind: Kind, frame: NSRect, isProtected: Bool = true) {
-        self.kind = kind
-        pane = OffAirWindow(contentRect: frame, isProtected: isProtected)
+    /// - Parameters:
+    ///   - type: The tool the window shows.
+    ///   - frame: The outer frame of the window, in AppKit screen coordinates.
+    init(tool type: OffAirTool.Type, frame: NSRect, isProtected: Bool = true) {
+        let manifest = type.manifest
+        let link = HostSurface(placement: .window)
+        self.manifest = manifest
+        self.link = link
+        pane = OffAirWindow(contentRect: frame, isProtected: isProtected && manifest.surface == .hidden)
+        tool = type.init(context: ToolContext(settings: ToolSettings(toolID: manifest.id), surface: link))
         super.init()
+        link.host = self
 
         let window = pane.window
         // The title is fixed and says nothing about the content: capture software lists window titles.
@@ -158,13 +107,14 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
         window.titleVisibility = .hidden
         window.toolbarStyle = .unifiedCompact
         window.tabbingMode = .disallowed
-        // A web window narrower than this would push its address field into the toolbar's overflow menu.
-        window.minSize = NSSize(width: kind == .note ? 380 : 640, height: 220)
+        // Narrower than this, a tool with a wide toolbar item would see it pushed into the toolbar's overflow menu.
+        window.minSize = manifest.window.minimumSize
 
         buildContent()
         pane.contentView = root
 
-        let toolbar = NSToolbar(identifier: kind == .note ? "offair.note" : "offair.web")
+        toolItems = tool.toolbarItems()
+        let toolbar = NSToolbar(identifier: "offair." + manifest.id)
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
@@ -179,22 +129,27 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
         pane.onClose = { [weak self] in
             guard let self else { return }
             self.popover?.close()
+            if self.isActive {
+                self.isActive = false
+                self.tool.deactivate()
+            }
             self.onClose?(self)
         }
         statusChanged(pane.status)
 
-        if kind == .web {
+        if !toolItems.isEmpty {
             root.postsFrameChangedNotifications = true
             NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: root, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.fitAddressBar() }
+                MainActor.assumeIsolated { self?.fitToolbar() }
             }
-            fitAddressBar()
+            fitToolbar()
         }
     }
 
-    /// Gives the address bar what is left of the toolbar after the buttons and the status pill.
-    private func fitAddressBar() {
-        addressBar.preferredWidth = root.bounds.width - pill.intrinsicContentSize.width - 340
+    /// Tells the tool what is left of the toolbar after the status pill and the window's own buttons.
+    private func fitToolbar() {
+        guard !toolItems.isEmpty else { return }
+        tool.toolbarWidthChanged(root.bounds.width - pill.intrinsicContentSize.width - 140)
     }
 
     func show() {
@@ -202,11 +157,14 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
         // A window opened from a script belongs in front even when another app is active.
         pane.window.orderFrontRegardless()
         focusContent()
+        if !isActive {
+            isActive = true
+            tool.activate()
+        }
     }
 
     func focusContent() {
-        if let textView { pane.window.makeFirstResponder(textView) }
-        if webView != nil, emptyState?.isHidden == false { pane.window.makeFirstResponder(addressField) }
+        if let view = tool.preferredFirstResponder { pane.window.makeFirstResponder(view) }
     }
 
     // MARK: Content
@@ -218,7 +176,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
         banner.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(banner)
 
-        let content = kind == .note ? makeNoteView() : makeWebView()
+        let content = tool.makeView()
         content.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(content)
 
@@ -235,124 +193,23 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
         ])
     }
 
-    private func makeNoteView() -> NSView {
-        let (scroll, tv) = OffAirTextView.makeScrollable()
-        tv.isRichText = true
-        tv.importsGraphics = true
-        tv.allowsImageEditing = true
-        tv.allowsUndo = true
-        tv.usesFindBar = true
-        tv.isIncrementalSearchingEnabled = true
-        tv.font = .systemFont(ofSize: 15)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        tv.defaultParagraphStyle = paragraph
-        tv.typingAttributes[.paragraphStyle] = paragraph
-        tv.textContainerInset = NSSize(width: 14, height: 14)
-        tv.placeholder = Strings.notePlaceholder
-        scroll.borderType = .noBorder
-        textView = tv
-        return scroll
-    }
+    func textReceiver(bringToFront: Bool) -> TextReceiving? { tool as? TextReceiving }
 
-    private func makeWebView() -> NSView {
-        let wv = OffAirWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        wv.navigationDelegate = self
-        wv.uiDelegate = self
-        wv.allowsBackForwardNavigationGestures = true
-        wv.translatesAutoresizingMaskIntoConstraints = false
-        webView = wv
+    func urlReceiver(bringToFront: Bool) -> URLReceiving? { tool as? URLReceiving }
 
-        // Shown until the first page loads, instead of a blank white rectangle.
-        let empty = NSBox()
-        empty.boxType = .custom
-        empty.borderWidth = 0
-        empty.fillColor = .textBackgroundColor
-        empty.translatesAutoresizingMaskIntoConstraints = false
-        let globe = NSImageView()
-        globe.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-        globe.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 34, weight: .light)
-        globe.contentTintColor = .tertiaryLabelColor
-        let hint = NSTextField(wrappingLabelWithString: Strings.webEmpty)
-        hint.font = .systemFont(ofSize: 13)
-        hint.textColor = .secondaryLabelColor
-        hint.alignment = .center
-        let stack = NSStackView(views: [globe, hint])
-        stack.orientation = .vertical
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        empty.addSubview(stack)
-        emptyState = empty
-
-        let container = NSView()
-        container.addSubview(wv)
-        container.addSubview(empty)
-        NSLayoutConstraint.activate([
-            wv.topAnchor.constraint(equalTo: container.topAnchor),
-            wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            wv.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            empty.topAnchor.constraint(equalTo: container.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            empty.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            stack.centerXAnchor.constraint(equalTo: empty.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: empty.centerYAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: empty.widthAnchor, constant: -48),
-        ])
-
-        addressBar.placeholder = Strings.addressPlaceholder
-        addressField.target = self
-        addressField.action = #selector(loadAddress)
-        return container
-    }
-
-    // MARK: Filling the window from outside
-
-    func setText(_ text: String, fontSize: CGFloat? = nil) {
-        textView?.setPlainText(text, fontSize: fontSize)
-    }
-
-    func appendText(_ text: String) {
-        textView?.appendPlainText(text)
-    }
-
-    /// Puts a text, RTF or image file into the note.
-    @discardableResult
-    func insertFile(_ url: URL) -> Bool {
-        textView?.appendFile(url) ?? false
-    }
-
-    func load(_ url: URL) {
-        guard let wv = webView else { return }
-        addressField.stringValue = url.isFileURL ? url.path : url.absoluteString
-        if url.isFileURL {
-            wv.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            wv.load(URLRequest(url: url))
-        }
-    }
-
-    nonisolated static func url(fromUserInput input: String) -> URL? {
-        let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !s.isEmpty else { return nil }
-        if s.hasPrefix("/") || s.hasPrefix("~") { return URL(fileURLWithPath: (s as NSString).expandingTildeInPath) }
-        if s.contains("://") { return URL(string: s) }
-        let host = s.split(separator: "/").first.map(String.init) ?? s
-        let isLocal = host.hasPrefix("localhost") || host.hasPrefix("127.") || host.hasPrefix("[::1]")
-        return URL(string: (isLocal ? "http://" : "https://") + s)
-    }
-
-    @objc private func loadAddress() {
-        guard let url = PaneController.url(fromUserInput: addressField.stringValue) else { return }
-        load(url)
-        if let webView { pane.window.makeFirstResponder(webView) }
+    /// A panel of this window is a sheet on it.
+    func present(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        panel.sharingType = .none
+        Foreground.take()
+        panel.beginSheetModal(for: pane.window) { response in completion(response) }
     }
 
     // MARK: Protection
 
     func setProtected(_ on: Bool) {
         popover?.close()
+        // A tool that is declared visible stays visible. The switch and the menu command are off for it, so nothing is said here.
+        guard canHide || !on else { return }
         if !pane.setProtected(on) { NSSound.beep() }
     }
 
@@ -364,7 +221,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
 
     private func statusChanged(_ status: OffAirStatus) {
         pill.level = status.level
-        if kind == .web { fitAddressBar() }
+        fitToolbar()
         switch status.level {
         case .hidden:
             bannerHeight.constant = 0
@@ -393,6 +250,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
             return
         }
         let details = StatusDetailsController(status: pane.status)
+        details.canHide = canHide
         details.onToggle = { [weak self] on in
             self?.popover?.close()
             // Next turn of the run loop: the popover must be gone before the window under it is replaced.
@@ -418,10 +276,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        switch kind {
-        case .note: return [.flexibleSpace, .status, .pin, .more]
-        case .web: return [.navigation, .reload, .address, .flexibleSpace, .status, .pin, .more]
-        }
+        toolItems.map(\.itemIdentifier) + [.flexibleSpace, .status, .pin, .more]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -429,6 +284,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
     }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if let item = toolItems.first(where: { $0.itemIdentifier == id }) { return item }
         switch id {
         case .status:
             let item = NSToolbarItem(itemIdentifier: id)
@@ -447,34 +303,6 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
             item.autovalidates = false
             pinItem = item
             return item
-        case .navigation:
-            let images = ["chevron.left", "chevron.right"].compactMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-            let group = NSToolbarItemGroup(itemIdentifier: id, images: images, selectionMode: .momentary,
-                                           labels: [Strings.tipBack, Strings.tipForward], target: self, action: #selector(navigate(_:)))
-            group.label = Strings.tipBack
-            group.autovalidates = false
-            for (item, tip) in zip(group.subitems, [Strings.tipBack, Strings.tipForward]) {
-                item.toolTip = tip
-                item.autovalidates = false
-                item.isEnabled = false
-            }
-            navigationGroup = group
-            return group
-        case .reload:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: Strings.tipReload)
-            item.label = Strings.tipReload
-            item.toolTip = Strings.tipReload
-            item.isBordered = true
-            item.target = self
-            item.action = #selector(reload)
-            item.autovalidates = false
-            return item
-        case .address:
-            let item = NSToolbarItem(itemIdentifier: id)
-            item.view = addressBar
-            item.label = Strings.addressPlaceholder
-            return item
         case .more:
             let item = NSToolbarItem(itemIdentifier: id)
             item.view = moreButton
@@ -483,50 +311,6 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate, WKNavig
             return item
         default:
             return nil
-        }
-    }
-
-    @objc private func navigate(_ sender: NSToolbarItemGroup) {
-        if sender.selectedIndex == 0 { webView?.goBack() } else { webView?.goForward() }
-    }
-
-    @objc private func reload() { webView?.reload() }
-
-    private func updateNavigationState() {
-        guard let wv = webView, let items = navigationGroup?.subitems, items.count == 2 else { return }
-        items[0].isEnabled = wv.canGoBack
-        items[1].isEnabled = wv.canGoForward
-    }
-
-    // MARK: Web view delegates
-
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        emptyState?.isHidden = true
-        if let url = webView.url, url.scheme != "about", addressField.currentEditor() == nil {
-            addressField.stringValue = url.isFileURL ? url.path : url.absoluteString
-        }
-        updateNavigationState()
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateNavigationState() }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { updateNavigationState() }
-
-    /// Links that ask for a new window open in this one, so the page never leaves the hidden window.
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
-        return nil
-    }
-
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.sharingType = .none
-        panel.beginSheetModal(for: pane.window) { response in
-            completionHandler(response == .OK ? panel.urls : nil)
         }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import OffAir
+import OffAirKit
 import WebKit
 
 @MainActor
@@ -54,11 +55,12 @@ final class IslandPanel: NSPanel {
         super.sendEvent(event)
     }
 
-    /// Text, the address field and web pages take the keyboard when clicked. Buttons and switches do not.
+    /// Text, text fields, web pages and what a tool marks as typed into take the keyboard when clicked.
+    /// Buttons and switches do not.
     private static func isTypedInto(_ hit: NSView) -> Bool {
         var view: NSView? = hit
         while let current = view {
-            if current is NSTextView || current is NSTextField || current is AddressBar || current is WKWebView { return true }
+            if current is NSTextView || current is NSTextField || current is KeyboardInputView || current is WKWebView { return true }
             view = current.superview
         }
         return false
@@ -85,12 +87,6 @@ final class IslandPanel: NSPanel {
 
 private let islandAnimationKey = "island"
 
-/// A scroll bar that draws its knob only.
-private final class IslandScroller: NSScroller {
-    override class var isCompatibleWithOverlayScrollers: Bool { self == IslandScroller.self }
-    override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
-}
-
 /// The panel's content view. It reports the pointer arriving and clicks that land on no control.
 private final class IslandRootView: NSView {
     var onPointerEntered: (() -> Void)?
@@ -107,15 +103,29 @@ private final class IslandRootView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// One tool the island can show. The tool itself is made the first time it is shown.
+@MainActor
+private final class ToolSlot {
+    let type: OffAirTool.Type
+    let manifest: ToolManifest
+    var tool: OffAirTool?
+    var view: NSView?
+    /// The tool was told that it is in front and has not been told otherwise since.
+    var isActive = false
+
+    init(_ type: OffAirTool.Type) {
+        self.type = type
+        manifest = type.manifest
+    }
+}
+
 /// OffAir as an island at the top of the screen.
 ///
 /// Closed, it is the camera housing made slightly wider, with the protection state on its left.
-/// Move the pointer onto it and it opens into a note or a web page; move away and it closes.
+/// Move the pointer onto it and it opens into one of its tools, a note or a web page; move away and it closes.
 /// Click into it to type: it then stays open until you click somewhere else or press Escape.
 @MainActor
-final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKNavigationDelegate, WKUIDelegate {
-    enum Page { case note, web }
-
+final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     enum Size: String, CaseIterable {
         case small, medium, large
 
@@ -137,12 +147,23 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
     private(set) var geometry: IslandGeometry
     private(set) var isExpanded = false
     private(set) var isPinned = false
-    private(set) var page = Page.note
     private(set) var showsDetails = false
     private(set) var size: Size
-    private(set) var webView: OffAirWebView?
 
-    var textView: OffAirTextView? { noteView }
+    /// The tools of the island: those of the registry that may be shown in a hidden place and run on this system.
+    private let slots: [ToolSlot]
+    private var current: ToolSlot?
+    private let link: HostSurface
+
+    /// The tools the island offers, in order.
+    var tools: [ToolManifest] { slots.map(\.manifest) }
+    var currentToolID: String? { current?.manifest.id }
+    var currentTool: OffAirTool? { current?.tool }
+    let canHide = true
+
+    /// The text view of the note and the web view of the web page, once those tools have been shown.
+    var textView: OffAirTextView? { (tool("note") as? NoteTool)?.textView }
+    var webView: OffAirWebView? { (tool("web") as? WebTool)?.webView }
 
     private let root = IslandRootView()
     private let shape = NSView()
@@ -151,18 +172,11 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
     private let pageGlyph = NSImageView()
     private let expandedView = NSView()
     private let chip = StatusPill()
-    private let pageButton = SymbolButton(symbol: "globe", tip: Strings.tipShowWeb)
+    private let toolButton = SymbolButton(symbol: "square.grid.2x2", tip: Strings.tipTools)
     private let pinButton = SymbolButton(symbol: "pin", tip: Strings.tipKeepOpen)
     private let moreButton = SymbolButton(symbol: "ellipsis", tip: Strings.tipMore)
     private let banner = Banner()
     private let body = NSView()
-    private let noteScroll: NSScrollView
-    private let noteView: OffAirTextView
-    private let addressBar = AddressBar()
-    private var webContainer: NSView?
-    private var webEmpty: NSView?
-    private var backButton: SymbolButton?
-    private var forwardButton: SymbolButton?
     private var detailsHost: NSView?
     private var details: StatusDetailsController?
 
@@ -190,18 +204,23 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
     ///   - geometry: Where to sit. Leave out to follow the display with the camera housing.
     ///   - isProtected: Start hidden from screen sharing.
     ///   - size: Size when open. Leave out to use the size chosen last time.
-    init(geometry: IslandGeometry? = nil, isProtected: Bool = true, size: Size? = nil) {
+    ///   - registry: Where the tools come from. Leave out to use the app's.
+    init(geometry: IslandGeometry? = nil, isProtected: Bool = true, size: Size? = nil, registry: ToolRegistry? = nil) {
         let placed = geometry ?? IslandGeometry.current(ear: IslandController.storedEar)
         self.geometry = placed
         followsScreen = geometry == nil
         self.size = size ?? Size(rawValue: UserDefaults.standard.string(forKey: "islandSize") ?? "") ?? .medium
-        (noteScroll, noteView) = OffAirTextView.makeScrollable()
+        // The island is a hidden place. A tool that is declared visible gets a window instead.
+        slots = (registry ?? BuiltInTools.registry).available.filter { $0.manifest.surface == .hidden }.map { ToolSlot($0) }
+        link = HostSurface(placement: .island)
         pane = OffAirWindow(contentRect: placed.collapsedFrame, styleMask: IslandPanel.style, isProtected: isProtected, windowClass: IslandPanel.self)
         super.init()
+        link.host = self
 
         // The title is fixed and says nothing about the content: capture software lists window titles.
         pane.window.title = Strings.appName
         buildViews()
+        if let first = slots.first { showTool(first.manifest.id) }
         pane.contentView = root
         pane.window.delegate = self
         layoutClosed()
@@ -260,46 +279,19 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
         chip.isCompact = true
         chip.target = self
         chip.action = #selector(toggleDetails)
-        pageButton.target = self
-        pageButton.action = #selector(togglePage)
+        toolButton.target = self
+        toolButton.action = #selector(switchTool)
         pinButton.target = self
         pinButton.action = #selector(togglePin)
         moreButton.target = self
         moreButton.action = #selector(showMenu)
 
-        noteView.isRichText = true
-        noteView.importsGraphics = true
-        noteView.allowsImageEditing = true
-        noteView.allowsUndo = true
-        noteView.usesFindBar = true
-        noteView.isIncrementalSearchingEnabled = true
-        noteView.font = .systemFont(ofSize: 14)
-        // The system text colour, not a fixed white: the adaptive mapping below turns the colours stored
-        // in the text around for a dark appearance, so text pasted in black stays readable on the island.
-        noteView.textColor = .textColor
-        noteView.insertionPointColor = .white
-        noteView.drawsBackground = false
-        noteView.usesAdaptiveColorMappingForDarkAppearance = true
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 3
-        noteView.defaultParagraphStyle = paragraph
-        noteView.typingAttributes[.paragraphStyle] = paragraph
-        noteView.textContainerInset = NSSize(width: 12, height: 8)
-        noteView.placeholder = Strings.notePlaceholder
-        noteScroll.borderType = .noBorder
-        noteScroll.drawsBackground = false
-        // Only when there is something to scroll, and without a track: a grey strip does not belong on the island.
-        noteScroll.autohidesScrollers = true
-        noteScroll.verticalScroller = IslandScroller()
-
-        for view in [chip, pageButton, pinButton, moreButton, banner, body] as [NSView] {
+        for view in [chip, toolButton, pinButton, moreButton, banner, body] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             expandedView.addSubview(view)
         }
-        noteScroll.translatesAutoresizingMaskIntoConstraints = false
-        body.addSubview(noteScroll)
 
-        headerConstraints = [chip, pageButton, pinButton, moreButton].map {
+        headerConstraints = [chip, toolButton, pinButton, moreButton].map {
             $0.centerYAnchor.constraint(equalTo: expandedView.topAnchor, constant: geometry.headerHeight / 2)
         }
         bannerTop = banner.topAnchor.constraint(equalTo: expandedView.topAnchor, constant: geometry.headerHeight)
@@ -308,7 +300,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
             chip.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor, constant: 10),
             moreButton.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor, constant: -8),
             pinButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -1),
-            pageButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -1),
+            toolButton.trailingAnchor.constraint(equalTo: pinButton.leadingAnchor, constant: -1),
             bannerTop,
             bannerHeight,
             banner.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor),
@@ -317,10 +309,6 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
             body.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor),
             body.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor),
             body.bottomAnchor.constraint(equalTo: expandedView.bottomAnchor),
-            noteScroll.topAnchor.constraint(equalTo: body.topAnchor),
-            noteScroll.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-            noteScroll.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-            noteScroll.bottomAnchor.constraint(equalTo: body.bottomAnchor, constant: -6),
         ])
         applyGeometry()
     }
@@ -342,79 +330,6 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
         bannerTop.constant = geometry.headerHeight
     }
 
-    private func buildWebPage() -> NSView {
-        let wv = OffAirWebView(frame: .zero, configuration: WKWebViewConfiguration())
-        wv.navigationDelegate = self
-        wv.uiDelegate = self
-        wv.allowsBackForwardNavigationGestures = true
-        webView = wv
-
-        let back = SymbolButton(symbol: "chevron.left", tip: Strings.tipBack)
-        back.target = self
-        back.action = #selector(goBack)
-        back.isEnabled = false
-        let forward = SymbolButton(symbol: "chevron.right", tip: Strings.tipForward)
-        forward.target = self
-        forward.action = #selector(goForward)
-        forward.isEnabled = false
-        let reload = SymbolButton(symbol: "arrow.clockwise", tip: Strings.tipReload)
-        reload.target = self
-        reload.action = #selector(reloadPage)
-        backButton = back
-        forwardButton = forward
-
-        addressBar.placeholder = Strings.addressPlaceholder
-        addressBar.field.target = self
-        addressBar.field.action = #selector(loadAddress)
-        let row = NSStackView(views: [back, forward, reload, addressBar])
-        row.orientation = .horizontal
-        row.spacing = 2
-
-        // Shown until the first page loads, instead of a blank white rectangle.
-        let empty = NSBox()
-        empty.boxType = .custom
-        empty.borderWidth = 0
-        empty.fillColor = .black
-        let globe = NSImageView()
-        globe.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
-        globe.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 28, weight: .light)
-        globe.contentTintColor = NSColor(white: 1, alpha: 0.3)
-        let hint = NSTextField(wrappingLabelWithString: Strings.webEmpty)
-        hint.font = .systemFont(ofSize: 12)
-        hint.textColor = NSColor(white: 1, alpha: 0.5)
-        hint.alignment = .center
-        let stack = NSStackView(views: [globe, hint])
-        stack.orientation = .vertical
-        stack.spacing = 10
-        webEmpty = empty
-
-        let container = NSView()
-        for view in [row, wv, empty, stack] as [NSView] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-        }
-        container.addSubview(row)
-        container.addSubview(wv)
-        container.addSubview(empty)
-        empty.addSubview(stack)
-        NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: container.topAnchor, constant: 2),
-            row.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            row.heightAnchor.constraint(equalToConstant: 28),
-            wv.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6),
-            wv.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            wv.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            wv.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            empty.topAnchor.constraint(equalTo: wv.topAnchor),
-            empty.leadingAnchor.constraint(equalTo: wv.leadingAnchor),
-            empty.trailingAnchor.constraint(equalTo: wv.trailingAnchor),
-            empty.bottomAnchor.constraint(equalTo: wv.bottomAnchor),
-            stack.centerXAnchor.constraint(equalTo: empty.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: empty.centerYAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualTo: empty.widthAnchor, constant: -40),
-        ])
-        return container
-    }
-
     // MARK: Opening and closing
 
     /// Opens or closes the island.
@@ -423,6 +338,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
         pendingExpand = nil
         guard open != isExpanded else { return }
         isExpanded = open
+        updateActivation()
         generation += 1
         let token = generation
         let window = pane.window
@@ -616,7 +532,6 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
         expandedView.frame = NSRect(x: (bounds.width - openSize.width) / 2, y: bounds.height - openSize.height, width: openSize.width, height: openSize.height)
         let closed = geometry.collapsedSize
         compactView.frame = NSRect(x: (bounds.width - closed.width) / 2, y: bounds.height - closed.height, width: closed.width, height: closed.height)
-        addressBar.preferredWidth = openSize.width - 8 - 10 - 3 * 28 - 3 * 2
     }
 
     private func layoutClosed() {
@@ -731,44 +646,67 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
     }
 
     func focusContent() {
-        guard pane.window.isKeyWindow, !showsDetails else { return }
-        switch page {
-        case .note: pane.window.makeFirstResponder(noteView)
-        case .web:
-            if webEmpty?.isHidden == false {
-                pane.window.makeFirstResponder(addressBar.field)
-            } else if let webView {
-                pane.window.makeFirstResponder(webView)
-            }
-        }
+        guard pane.window.isKeyWindow, !showsDetails, let view = current?.tool?.preferredFirstResponder else { return }
+        pane.window.makeFirstResponder(view)
     }
 
-    // MARK: Content
+    // MARK: Tools
 
-    func showPage(_ wanted: Page) {
-        page = wanted
-        if wanted == .web, webContainer == nil {
-            let container = buildWebPage()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            body.addSubview(container)
+    /// The tool with this identifier, if it has been shown already.
+    func tool(_ id: String) -> OffAirTool? {
+        slots.first { $0.manifest.id == id }?.tool
+    }
+
+    /// Brings a tool to the front. The first time, this is what creates it.
+    func showTool(_ id: String) {
+        guard let slot = slots.first(where: { $0.manifest.id == id }) else { return }
+        current = slot
+        if slot.tool == nil {
+            let tool = slot.type.init(context: ToolContext(settings: ToolSettings(toolID: id), surface: link))
+            let view = tool.makeView()
+            view.translatesAutoresizingMaskIntoConstraints = false
+            body.addSubview(view)
             NSLayoutConstraint.activate([
-                container.topAnchor.constraint(equalTo: body.topAnchor),
-                container.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-                container.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-                container.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+                view.topAnchor.constraint(equalTo: body.topAnchor),
+                view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+                view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
             ])
-            webContainer = container
-            placeInnerViews(openSize: expandedFrame.size)
+            slot.tool = tool
+            slot.view = view
         }
         if showsDetails { setDetailsShown(false) } else { updatePages() }
+        updateActivation()
+    }
+
+    /// A tool is in front while the island is open and shows it. Tools are told when that changes, and only then.
+    private func updateActivation() {
+        // The tool that leaves the front hears of it before the one that takes its place.
+        for slot in slots where slot.isActive && !(isExpanded && slot === current) {
+            slot.isActive = false
+            slot.tool?.deactivate()
+        }
+        if isExpanded, let current, !current.isActive, let tool = current.tool {
+            current.isActive = true
+            tool.activate()
+        }
     }
 
     private func updatePages() {
-        noteScroll.isHidden = showsDetails || page != .note
-        webContainer?.isHidden = showsDetails || page != .web
+        for slot in slots {
+            slot.view?.isHidden = showsDetails || slot !== current
+        }
         detailsHost?.isHidden = !showsDetails
-        pageButton.symbolName = page == .note ? "globe" : "note.text"
-        pageButton.toolTip = page == .note ? Strings.tipShowWeb : Strings.tipShowNote
+        // With two tools the button shows the other one and a click goes there. With more, it opens a list.
+        toolButton.isHidden = slots.count < 2
+        if slots.count == 2, let other = slots.first(where: { $0 !== current }) {
+            toolButton.symbolName = other.manifest.symbol
+            toolButton.toolTip = Strings.tipShow(other.manifest)
+        } else {
+            toolButton.symbolName = "square.grid.2x2"
+            toolButton.toolTip = Strings.tipTools
+        }
+        toolButton.setAccessibilityLabel(toolButton.toolTip)
         updateGlyphs()
         if isExpanded { layoutOpen() }
     }
@@ -778,47 +716,62 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
         statusGlyph.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
         statusGlyph.image = NSImage(systemSymbolName: level.symbolName, accessibilityDescription: level.shortLabel)
         statusGlyph.contentTintColor = level.tint
-        let name = isPinned ? "pin.fill" : (page == .note ? "note.text" : "globe")
+        let name = isPinned ? "pin.fill" : (current?.manifest.symbol ?? "square.grid.2x2")
         pageGlyph.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
 
-    func setText(_ text: String, fontSize: CGFloat?) {
-        showPage(.note)
-        noteView.setPlainText(text, fontSize: fontSize)
-    }
-
-    func appendText(_ text: String) { noteView.appendPlainText(text) }
-
-    @discardableResult
-    func insertFile(_ url: URL) -> Bool {
-        showPage(.note)
-        return noteView.appendFile(url)
-    }
-
-    func load(_ url: URL) {
-        showPage(.web)
-        guard let webView else { return }
-        addressBar.field.stringValue = url.isFileURL ? url.path : url.absoluteString
-        if url.isFileURL {
-            webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-        } else {
-            webView.load(URLRequest(url: url))
+    @objc private func switchTool() {
+        if slots.count == 2, let other = slots.first(where: { $0 !== current }) {
+            showTool(other.manifest.id)
+            focusContent()
+            return
         }
+        let menu = NSMenu()
+        for slot in slots {
+            let item = NSMenuItem(title: slot.manifest.localizedName, action: #selector(chooseTool(_:)), keyEquivalent: "")
+            item.target = self
+            item.identifier = NSUserInterfaceItemIdentifier(slot.manifest.id)
+            item.image = NSImage(systemSymbolName: slot.manifest.symbol, accessibilityDescription: nil)
+            item.state = slot === current ? .on : .off
+            menu.addItem(item)
+        }
+        menuIsOpen = true
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: toolButton)
+        menuIsOpen = false
+        lastReasonToStayOpen = Date()
     }
 
-    @objc private func loadAddress() {
-        guard let url = PaneController.url(fromUserInput: addressBar.field.stringValue) else { return }
-        load(url)
-        if let webView { pane.window.makeFirstResponder(webView) }
-    }
-
-    @objc private func goBack() { webView?.goBack() }
-    @objc private func goForward() { webView?.goForward() }
-    @objc private func reloadPage() { webView?.reload() }
-
-    @objc private func togglePage() {
-        showPage(page == .note ? .web : .note)
+    @objc private func chooseTool(_ sender: NSMenuItem) {
+        guard let id = sender.identifier?.rawValue else { return }
+        showTool(id)
         focusContent()
+    }
+
+    /// The first tool that fits, the one in front before the others.
+    private func firstSlot(where fits: (OffAirTool.Type) -> Bool) -> ToolSlot? {
+        if let current, fits(current.type) { return current }
+        return slots.first { fits($0.type) }
+    }
+
+    func textReceiver(bringToFront: Bool) -> TextReceiving? {
+        guard let slot = firstSlot(where: { $0 is TextReceiving.Type }) else { return nil }
+        if bringToFront { showTool(slot.manifest.id) }
+        return slot.tool as? TextReceiving
+    }
+
+    func urlReceiver(bringToFront: Bool) -> URLReceiving? {
+        guard let slot = firstSlot(where: { $0 is URLReceiving.Type }) else { return nil }
+        if bringToFront { showTool(slot.manifest.id) }
+        return slot.tool as? URLReceiving
+    }
+
+    /// The island has no title bar to hang a sheet from, so the panel stands alone.
+    func present(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        panel.sharingType = .none
+        Foreground.take()
+        let response = panel.runModal()
+        completion(response)
+        Foreground.giveBack()
     }
 
     // MARK: Protection, pin, size
@@ -945,51 +898,15 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate, WKN
     }
 
     private func didClose() {
+        for slot in slots where slot.isActive {
+            slot.isActive = false
+            slot.tool?.deactivate()
+        }
         stopPolling()
         cycleTimer?.invalidate()
         cycleTimer = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
         onClose?()
-    }
-
-    // MARK: Web view delegates
-
-    private func updateNavigationState() {
-        backButton?.isEnabled = webView?.canGoBack ?? false
-        forwardButton?.isEnabled = webView?.canGoForward ?? false
-        backButton?.needsDisplay = true
-        forwardButton?.needsDisplay = true
-    }
-
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        webEmpty?.isHidden = true
-        if let url = webView.url, url.scheme != "about", addressBar.field.currentEditor() == nil {
-            addressBar.field.stringValue = url.isFileURL ? url.path : url.absoluteString
-        }
-        updateNavigationState()
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { updateNavigationState() }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { updateNavigationState() }
-
-    /// Links that ask for a new window open in place, so the page never leaves the island.
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
-                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
-        return nil
-    }
-
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
-                 completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        panel.canChooseDirectories = parameters.allowsDirectories
-        panel.sharingType = .none
-        Foreground.take()
-        let urls = panel.runModal() == .OK ? panel.urls : nil
-        Foreground.giveBack()
-        completionHandler(urls)
     }
 }

@@ -274,9 +274,9 @@ func islandTakesTheKeyboardOnlyWhenItsTextIsClicked() throws {
     settle()
     try snapshot(island, "island-open-empty")
 
-    island.showPage(.web)
+    island.showTool("web")
     settle()
-    #expect(island.page == .web)
+    #expect(island.currentToolID == "web")
     #expect(island.webView != nil)
     try snapshot(island, "island-open-web")
 
@@ -299,7 +299,7 @@ func islandTakesTheKeyboardOnlyWhenItsTextIsClicked() throws {
     island.setSize(.small)
     settle()
     #expect(island.pane.window.frame.size == notched.expandedFrame(for: IslandController.Size.small.points).size)
-    island.showPage(.note)
+    island.showTool("note")
     island.setText("Small", fontSize: nil)
     settle()
     try snapshot(island, "island-open-small")

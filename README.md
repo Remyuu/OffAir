@@ -157,7 +157,7 @@ A new `status` line is printed whenever the verified state changes. `--fail-clos
 Add the package:
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.3.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.4.0")
 ```
 
 **Hide a window you already have.** Call this once, before the window is shown.
@@ -220,15 +220,33 @@ WindowGroup {
 }
 ```
 
+## Tools
+
+The note and the web page are *tools*: classes that conform to `OffAirTool`, from the `OffAirKit` library in this package. A tool hands the island or a window a view, says in a manifest what it needs, and works only while it is in front. The island shows whatever tools are registered.
+
+```swift
+@MainActor
+final class CountdownTool: OffAirTool {
+    static let manifest = ToolManifest(id: "countdown", name: ["en": "Countdown"], symbol: "timer")
+    init(context: ToolContext) {}
+    func makeView() -> NSView { NSTextField(labelWithString: "25:00") }
+}
+
+try ToolRegistry.shared.register(CountdownTool.self)
+```
+
+[docs/TOOLS.md](docs/TOOLS.md) has the interface and its rules. It is new and will change before 1.0. One rule is worth knowing early: a tool that captures the screen, the system's sound or the camera and lets a model answer freely about it cannot be hidden. It gets a window that everyone watching your screen can see.
+
 ## Layout
 
 | Path | What is in it |
 |---|---|
 | `Sources/OffAir` | The library. No dependencies beyond AppKit, WebKit and SwiftUI. |
-| `Sources/OffAirApp` | The app and the `offair` command, built on the library. |
+| `Sources/OffAirKit` | What a tool is: the protocol, the manifest, the registry. |
+| `Sources/OffAirApp` | The app and the `offair` command, built on both. Its own tools are in `Tools`. |
 | `Tests` | Tests that talk to the real window server. `scripts/test.sh` runs them. |
 | `scripts` | `make-app.sh` bundles the app, `make-icon.swift` draws its icon. |
-| `docs` | How it works, and what was tested. |
+| `docs` | How it works, what was tested, and how to write a tool. |
 
 The test windows are fully transparent, so running the tests does not flash anything on your screen, and none of them takes the keyboard. Two tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen.
 

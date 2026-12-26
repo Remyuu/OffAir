@@ -1,4 +1,5 @@
 import Foundation
+import OffAirKit
 
 /// The app's own strings in English, Simplified Chinese and Japanese.
 /// The system picks the language; set OFFAIR_LANG=en|zh-Hans|ja to override.
@@ -143,8 +144,6 @@ enum Strings {
     static let chipHidden = tr("Hidden", "已隐藏", "非表示")
     static let chipVisible = tr("Visible", "共享可见", "共有に表示")
     static let chipFailing = tr("At risk", "未生效", "保護なし")
-    static let pageNote = tr("Note", "笔记", "メモ")
-    static let pageWeb = tr("Web Page", "网页", "Web ページ")
     static let tipShowWeb = tr("Show the web page", "切换到网页", "Web ページを表示")
     static let tipShowNote = tr("Show the note", "切换到笔记", "メモを表示")
     static let keepOpen = tr("Keep Open", "保持展开", "開いたままにする")
@@ -156,6 +155,30 @@ enum Strings {
     static let sizeMedium = tr("Medium", "中", "中")
     static let sizeLarge = tr("Large", "大", "大")
     static let newNoteWindow = tr("New Note Window", "新建笔记窗口", "新規メモウインドウ")
+
+    // Tools. The app's own two keep the wording they always had; any other tool is named by its manifest.
+    static let tool = tr("Tool", "工具", "ツール")
+    static let tipTools = tr("Switch tool", "切换工具", "ツールを切り替え")
+
+    static func tipShow(_ tool: ToolManifest) -> String {
+        switch tool.id {
+        case "note": return tipShowNote
+        case "web": return tipShowWeb
+        default:
+            let name = tool.localizedName
+            return tr("Show \(name)", "切换到\(name)", "\(name)を表示")
+        }
+    }
+
+    static func newWindow(_ tool: ToolManifest) -> String {
+        switch tool.id {
+        case "note": return newNoteWindow
+        case "web": return newWeb
+        default:
+            let name = tool.localizedName
+            return tr("New \(name) Window", "新建\(name)窗口", "新規\(name)ウインドウ")
+        }
+    }
     static let bannerVisibleIsland = tr("Everyone watching your screen can see this",
                                         "正在看你屏幕的人看得到这里的内容",
                                         "画面を見ている全員にこの内容が見えています")

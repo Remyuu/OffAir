@@ -157,7 +157,7 @@ echo "launch codes" | offair show --json --fail-closed -
 添加依赖：
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.3.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.4.0")
 ```
 
 **隐藏一个已有的窗口。** 在窗口显示之前调用一次。
@@ -220,15 +220,33 @@ WindowGroup {
 }
 ```
 
+## 工具
+
+笔记和网页都是“工具”：遵循 `OffAirTool` 的类，这个协议在本包的 `OffAirKit` 库里。工具把一个视图交给岛或窗口，在清单里写明自己需要什么，并且只在处于前台时工作。登记了哪些工具，岛里就有哪些。
+
+```swift
+@MainActor
+final class CountdownTool: OffAirTool {
+    static let manifest = ToolManifest(id: "countdown", name: ["en": "Countdown", "zh-Hans": "倒计时"], symbol: "timer")
+    init(context: ToolContext) {}
+    func makeView() -> NSView { NSTextField(labelWithString: "25:00") }
+}
+
+try ToolRegistry.shared.register(CountdownTool.self)
+```
+
+接口和规则见 [docs/TOOLS.md](docs/TOOLS.md)。这套接口是新的，1.0 之前还会变。有一条规则值得先知道：既采集屏幕、系统声音或摄像头，又让模型就这些内容自由作答的工具，不能隐藏。它只能用一个正在看你屏幕的人也看得到的窗口。
+
 ## 目录
 
 | 路径 | 内容 |
 |---|---|
 | `Sources/OffAir` | 库。除 AppKit、WebKit、SwiftUI 之外没有依赖。 |
-| `Sources/OffAirApp` | 应用和 `offair` 命令，建立在库之上。 |
+| `Sources/OffAirKit` | 工具是什么：协议、清单、登记表。 |
+| `Sources/OffAirApp` | 应用和 `offair` 命令，建立在两者之上。自带的工具在 `Tools` 里。 |
 | `Tests` | 直接向真实的窗口服务核对的测试，用 `scripts/test.sh` 运行。 |
 | `scripts` | `make-app.sh` 打包应用，`make-icon.swift` 绘制图标。 |
-| `docs` | 工作原理，以及实测记录。 |
+| `docs` | 工作原理、实测记录，以及怎样写一个工具。 |
 
 测试用的窗口是全透明的，跑测试时屏幕上不会闪出任何东西，也没有哪个测试会接管键盘。有两个测试会影响到测试之外，默认不跑，需要时自己打开。`OFFAIR_KEYBOARD_TEST=1` 加上那个像“点进岛里”一样短暂接管键盘的测试：它运行时请不要碰键盘，这时按下的键会进到测试里，还可能让整轮测试提前结束。`OFFAIR_POINTER_TEST=1` 加上用真实鼠标位置的那个测试，它会在屏幕上显示一座岛。
 

@@ -1,6 +1,6 @@
 import AppKit
 
-let offairVersion = "0.3.0"
+let offairVersion = "0.4.0"
 
 let usage = """
 OffAir \(offairVersion) — a place on your screen that you can see and your screen share cannot.
@@ -109,7 +109,7 @@ enum CommandLineParser {
                 options.file = URL(fileURLWithPath: path)
             case "--url":
                 let text = try value(for: argument)
-                guard let url = PaneController.url(fromUserInput: text) else { throw UsageError(description: "not a web address: \(text)") }
+                guard let url = WebTool.url(fromUserInput: text) else { throw UsageError(description: "not a web address: \(text)") }
                 options.url = url
             case "--frame":
                 let parts = try value(for: argument).split(separator: ",").map { Double($0.trimmingCharacters(in: .whitespaces)) }

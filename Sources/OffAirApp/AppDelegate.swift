@@ -1,17 +1,51 @@
 import AppKit
 import OffAir
-import UniformTypeIdentifiers
+import OffAirKit
+
+/// The commands of the tool in front, as a menu.
+///
+/// It sits in the main menu, which is never seen, and is what makes the shortcuts of a tool's commands work.
+/// It is filled when a key is pressed, not before, because the tool in front changes.
+@MainActor
+final class ToolCommandMenu: NSObject, NSMenuDelegate {
+    let menu = NSMenu(title: Strings.tool)
+    /// Says which tool is in front.
+    var currentTool: () -> OffAirTool? = { nil }
+
+    override init() {
+        super.init()
+        menu.delegate = self
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        currentTool()?.menuItems().forEach(menu.addItem)
+    }
+}
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var panes: [PaneController] = []
     private(set) var island: IslandController?
     private let session: ShowSession?
+    /// The tools the app offers.
+    let registry: ToolRegistry
+    private let toolCommands = ToolCommandMenu()
 
-    /// - Parameter show: Options of `offair show`, or `nil` when the app was simply opened.
-    init(show: ShowOptions?) {
+    /// The shortcuts for a new window. They belong to the app, not to the tools, so that two tools cannot ask for the same one.
+    private static let newWindowShortcuts: [String: (key: String, modifiers: NSEvent.ModifierFlags)] = [
+        "note": ("n", .command),
+        "web": ("n", [.command, .shift]),
+    ]
+
+    /// - Parameters:
+    ///   - show: Options of `offair show`, or `nil` when the app was simply opened.
+    ///   - registry: Where the tools come from. Leave out to use the app's.
+    init(show: ShowOptions?, registry: ToolRegistry? = nil) {
         session = show.map(ShowSession.init)
+        self.registry = registry ?? BuiltInTools.registry
         super.init()
+        toolCommands.currentTool = { [weak self] in self?.currentSurface?.currentTool }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -53,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @discardableResult
     func openIsland(isProtected: Bool = true) -> IslandController {
         if let island { return island }
-        let created = IslandController(isProtected: isProtected)
+        let created = IslandController(isProtected: isProtected, registry: registry)
         created.menuProvider = { [weak self] island in self?.commandMenu(for: island) ?? NSMenu() }
         created.onClose = { [weak self, weak created] in
             guard let self, let created else { return }
@@ -66,10 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return created
     }
 
+    /// Opens a window for a tool.
     @discardableResult
-    func openPane(_ kind: PaneController.Kind, frame: NSRect? = nil, isProtected: Bool = true) -> PaneController {
-        let size = kind == .note ? NSSize(width: 480, height: 360) : NSSize(width: 860, height: 600)
-        let pane = PaneController(kind: kind, frame: frame ?? nextFrame(size), isProtected: isProtected)
+    func openPane(_ tool: OffAirTool.Type, frame: NSRect? = nil, isProtected: Bool = true) -> PaneController {
+        let pane = PaneController(tool: tool, frame: frame ?? nextFrame(tool.manifest.window.defaultSize), isProtected: isProtected)
         pane.menuProvider = { [weak self] pane in self?.commandMenu(for: pane) ?? NSMenu() }
         pane.onClose = { [weak self] closed in
             self?.panes.removeAll { $0 === closed }
@@ -104,46 +138,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Commands
 
-    @objc private func newNote() {
-        openPane(.note)
+    /// A new window for the tool the menu item names.
+    @objc private func newWindow(_ sender: NSMenuItem) {
+        guard let id = sender.identifier?.rawValue, let tool = registry.tool(id: id) else { return }
+        openPane(tool)
         Foreground.take()
-    }
-
-    @objc private func newWeb() {
-        openPane(.web)
-        Foreground.take()
-    }
-
-    @objc private func insertFile(_ sender: Any?) {
-        let chosen = surface(for: sender)
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.rtfd, .rtf, .plainText, .image]
-        panel.sharingType = .none
-        Foreground.take()
-        defer { Foreground.giveBack() }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let target: ContentSurface = chosen?.textView != nil ? chosen! : openPane(.note)
-        target.insertFile(url)
-    }
-
-    @objc private func saveNote(_ sender: Any?) {
-        guard let chosen = surface(for: sender), let textView = chosen.textView else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.rtfd]
-        panel.nameFieldStringValue = Strings.savedNoteName
-        panel.sharingType = .none
-        let save: (NSApplication.ModalResponse) -> Void = { response in
-            guard response == .OK, let url = panel.url else { return }
-            do { try textView.saveRTFD(to: url) } catch { NSApp.presentError(error) }
-        }
-        Foreground.take()
-        if chosen is PaneController {
-            panel.beginSheetModal(for: chosen.pane.window, completionHandler: save)
-        } else {
-            // The island has no title bar to hang a sheet from.
-            save(panel.runModal())
-            Foreground.giveBack()
-        }
     }
 
     @objc private func toggleProtection(_ sender: Any?) {
@@ -156,9 +155,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         chosen.setPinned(!chosen.isPinned)
     }
 
-    @objc private func showNotePage() { island?.showPage(.note) }
-
-    @objc private func showWebPage() { island?.showPage(.web) }
+    /// Brings the tool the menu item names to the front of the island.
+    @objc private func showTool(_ sender: NSMenuItem) {
+        guard let id = sender.identifier?.rawValue else { return }
+        island?.showTool(id)
+    }
 
     @objc private func chooseSize(_ sender: NSMenuItem) {
         guard let size = IslandController.Size(rawValue: sender.identifier?.rawValue ?? "") else { return }
@@ -211,18 +212,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(toggleProtection(_:)):
             item.state = chosen?.pane.isProtected == true ? .on : .off
-            return chosen != nil
+            return chosen?.canHide == true
         case #selector(toggleKeepOnTop(_:)):
             item.state = chosen?.isPinned == true ? .on : .off
             return chosen != nil
-        case #selector(saveNote(_:)):
-            return chosen?.textView != nil
-        case #selector(showNotePage):
-            item.state = island?.page == .note ? .on : .off
+        case #selector(showTool(_:)):
+            item.state = island?.currentToolID == item.identifier?.rawValue ? .on : .off
             return island != nil
-        case #selector(showWebPage):
-            item.state = island?.page == .web ? .on : .off
-            return island != nil
+        case #selector(newWindow(_:)):
+            return true
         case #selector(toggleStateWhenClosed):
             item.state = island?.showsStateWhenClosed == true ? .on : .off
             return island != nil
@@ -235,6 +233,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     // MARK: Menus
+
+    /// One "new window" entry for each tool.
+    private func newWindowItems() -> [NSMenuItem] {
+        registry.available.map { tool in
+            let manifest = tool.manifest
+            let shortcut = AppDelegate.newWindowShortcuts[manifest.id]
+            let entry = item(Strings.newWindow(manifest), #selector(newWindow(_:)), shortcut?.key ?? "", shortcut?.modifiers ?? .command, mine: true)
+            entry.identifier = NSUserInterfaceItemIdentifier(manifest.id)
+            return entry
+        }
+    }
 
     private func item(_ title: String, _ action: Selector?, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command, mine: Bool = false) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -255,14 +264,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             menu.addItem(entry)
         }
 
-        if onIsland {
-            add(Strings.pageNote, #selector(showNotePage))
-            add(Strings.pageWeb, #selector(showWebPage))
+        if let island = surface as? IslandController, island.tools.count > 1 {
+            for tool in island.tools {
+                let entry = item(tool.localizedName, #selector(showTool(_:)), mine: true)
+                entry.identifier = NSUserInterfaceItemIdentifier(tool.id)
+                menu.addItem(entry)
+            }
             menu.addItem(.separator())
         }
-        if surface.textView != nil {
-            add(Strings.insertFile, #selector(insertFile(_:)), "o")
-            add(Strings.saveAs, #selector(saveNote(_:)), "s")
+        // What the tool in front can do.
+        let commands = surface.currentTool?.menuItems() ?? []
+        if !commands.isEmpty {
+            commands.forEach(menu.addItem)
             menu.addItem(.separator())
         }
         add(Strings.hideFromSharing, #selector(toggleProtection(_:)), "h", [.command, .shift])
@@ -282,8 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         menu.addItem(.separator())
-        add(Strings.newNoteWindow, #selector(newNote), "n")
-        add(Strings.newWeb, #selector(newWeb), "n", [.command, .shift])
+        newWindowItems().forEach(menu.addItem)
         menu.addItem(.separator())
         add(Strings.helpOnline, #selector(openHelp))
         add(Strings.about, #selector(showAbout))
@@ -310,15 +322,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .separator(),
             item(Strings.quit, #selector(NSApplication.terminate(_:)), "q"),
         ])
-        add(Strings.file, [
-            item(Strings.newNoteWindow, #selector(newNote), "n", mine: true),
-            item(Strings.newWeb, #selector(newWeb), "n", [.command, .shift], mine: true),
-            .separator(),
-            item(Strings.insertFile, #selector(insertFile(_:)), "o", mine: true),
-            item(Strings.saveAs, #selector(saveNote(_:)), "s", mine: true),
-            .separator(),
+        add(Strings.file, newWindowItems() + [
+            NSMenuItem.separator(),
             item(Strings.closeWindow, #selector(closeCurrent(_:)), "w", mine: true),
         ])
+        let toolHolder = NSMenuItem()
+        toolHolder.submenu = toolCommands.menu
+        main.addItem(toolHolder)
         let find = item(Strings.find, #selector(NSTextView.performFindPanelAction(_:)), "f")
         find.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
         add(Strings.edit, [
