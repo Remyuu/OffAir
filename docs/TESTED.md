@@ -42,6 +42,18 @@ The app was built under the name Scratchpad on the test machine and started. `ls
 
 `--install` was run in a scratch folder in place of `/Applications`, with stand-ins for other software. It replaced its own earlier builds and a link of its own, and left alone an app of the same name, an app of the same name and identifier, a file and a link of the command's name, and commands that exist elsewhere on the machine.
 
+## Tools of 0.4.0
+
+In 0.4.0 the note and the web page became tools, and the island and the windows became what holds them. No capture was repeated for it. The island and the windows are the same `OffAirWindow` as before, and the automated tests ask the window server for their sharing state, as they did.
+
+**Pictures.** The tests draw twenty pictures of the island and the windows. They were drawn from 0.3.0 and from 0.4.0, in English, Simplified Chinese and Japanese, and compared pixel by pixel, with the three pictures of the details drawn light on both sides. All sixty were the same. Before that, those three came out light in some runs and dark in others, in 0.3.0 as well, because they followed the appearance that another test had left behind.
+
+**Tools.** A test puts four tools into an island: the note, the web page, one that writes down what it is told, and one that is declared visible. It checks that the one declared visible is left out, that a tool is made when it is first shown, and that a tool is told when it comes to the front and when it leaves. A window of the tool declared visible was not hidden from sharing, according to the window server, and stayed that way when asked to hide. Another test switches the protection of a web window off and on again. After each switch the window is a new one and the page's controls are in its toolbar. After the first, the address field loaded a page and the reload button's action reached the tool. The actions were sent to their targets and not clicked.
+
+**Menus.** The app's start was run inside the test process, with windows that cannot be seen, and the menus were read. With the note in front, the "more" menu of the island offered Insert File and Save Note As. With the web page in front it did not, which is new in 0.4.0. A key event for a tool's command, handed to the main menu, ran the command.
+
+Not checked: this version was not started on screen, and nobody has operated it by hand. The panels of Insert File and Save Note As were not opened. No shortcut was pressed on a keyboard. The button of an island that holds more than two tools has a test and no picture.
+
 ## Capture interfaces
 
 One recording program, one capture path at a time, with text and with a web page as content. Both gave the same result.
