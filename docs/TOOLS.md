@@ -1,8 +1,8 @@
 # Tools
 
-The island and the windows show *tools*. The app comes with two, the note and the web page. A tool is a Swift class that conforms to `OffAirTool`, from the `OffAirKit` library in this package.
+The island and the windows show *tools*. The app comes with three: the note, the web page and the AI chat. A tool is a Swift class that conforms to `OffAirTool`, from the `OffAirKit` library in this package.
 
-This interface is new. It will change before 1.0, and the parts a tool will need for models, for the screen and for the system's sound are not in it yet.
+This interface is new. It will change before 1.0, and the parts a tool will need for the screen and for the system's sound are not in it yet.
 
 ## A whole tool
 
@@ -60,7 +60,7 @@ The island shows every registered tool that may be hidden. With two tools, the b
 
 1. **The window belongs to the host.** A tool hands over a view. It does not create windows, panels or popovers, because the host is what keeps a window out of screen sharing. An open or save panel goes through `context.surface.present(_:completion:)`.
 2. **What a tool needs is declared up front**, in its manifest, before any of its code runs.
-3. **A tool works only while it is in front.** It starts in `activate()` and stops in `deactivate()`. On the island, in front means that the island is open and shows the tool.
+3. **A tool works only while it is in front.** It starts in `activate()` and stops in `deactivate()`. On the island, in front means that the island is open and shows the tool. An answer that the user asked a model for may still arrive after that. Nothing new is captured and nothing new is asked.
 4. **Content does not leak.** Text goes into `OffAirTextView` and web pages into `OffAirWebView`. Nothing of the content goes into a window title, a tooltip or a notification.
 5. **Registration is one line.**
 
@@ -94,6 +94,7 @@ A hidden tool can always be made visible by the user, with the switch in the det
 - `context.surface.placement` is `.island` or `.window`. The island is small, always dark and has no toolbar, so a tool usually styles itself by placement.
 - `context.surface.status` says whether the content is hidden from screen sharing right now, as checked against the window server.
 - `context.surface.present(_:completion:)` shows an open or save panel, hidden from screen sharing. In a window it is a sheet; on the island it stands alone.
+- `context.ai` asks the model the user has set up, for a tool that declared `.aiAnswer` or `.aiTranslate`. The tool sends an `AIRequest` and reads the answer as it arrives. It does not know which service answers, and it never sees a key. [AI.md](AI.md) has an example and the details.
 
 ## Optional parts
 

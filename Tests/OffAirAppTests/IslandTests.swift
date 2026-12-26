@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OffAir
+import OffAirKit
 import Testing
 @testable import OffAirApp
 
@@ -18,10 +19,20 @@ private func settle(_ seconds: TimeInterval = 0.3) {
     RunLoop.current.run(until: Date().addingTimeInterval(seconds))
 }
 
+/// The island of these tests holds the note and the web page, as it did before there were more tools,
+/// so that its pictures can be compared with those of earlier versions.
+@MainActor
+private let noteAndWeb: ToolRegistry = {
+    let registry = ToolRegistry()
+    try! registry.register(NoteTool.self)
+    try! registry.register(WebTool.self)
+    return registry
+}()
+
 @MainActor
 private func makeIsland(_ geometry: IslandGeometry, isProtected: Bool = true, size: IslandController.Size = .medium) -> IslandController {
     _ = NSApplication.shared
-    let island = IslandController(geometry: geometry, isProtected: isProtected, size: size)
+    let island = IslandController(geometry: geometry, isProtected: isProtected, size: size, registry: noteAndWeb)
     // Wherever the real pointer is, for these tests it is not on the island.
     island.pointerLocation = { NSPoint(x: -500, y: -500) }
     island.pane.window.alphaValue = 0
@@ -343,7 +354,7 @@ func islandOpensUnderTheRealPointer() throws {
     let top = min(pointer.y + 16, screen.frame.maxY)
     let geometry = IslandGeometry(screen: NSRect(x: screen.frame.minX, y: screen.frame.minY, width: screen.frame.width, height: top - screen.frame.minY),
                                   notch: NSRect(x: (pointer.x - 92).rounded(), y: top - 32, width: 185, height: 32))
-    let island = IslandController(geometry: geometry, size: .small)
+    let island = IslandController(geometry: geometry, size: .small, registry: noteAndWeb)
     defer { island.pane.window.orderOut(nil) }
     island.setText("Pointer test", fontSize: nil)
     island.show()

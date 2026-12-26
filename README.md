@@ -73,9 +73,9 @@ OffAir is an island at the top of the screen. It has no Dock icon and no menu ba
 - **Closed**, it is the camera housing made a little wider. The mark on its left is the state: green when the island is hidden and the system confirms it, orange when you have switched protection off, red when protection is on but not holding.
 - **Point at it** and it opens. Move away and it closes. Opening does not touch the keyboard: what you type still goes to the app you are working in.
 - **Click into the text** to type in the island. It keeps the keyboard until you click somewhere else or press Escape, and it does not become the active app while it does.
-- It holds **a note** (rich text and images: type, paste or drop) and **a web page** with its own address bar. The button with the globe switches between them.
-- The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, ordinary note and web windows that are hidden the same way, and Quit.
-- With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N and ⇧⌘N open a note or web window, ⌘Q quits.
+- It holds **a note** (rich text and images: type, paste or drop), **a web page** with its own address bar and **an AI chat**. The button with the four squares lists them.
+- The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, the AI settings, ordinary windows for each tool that are hidden the same way, and Quit.
+- With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N, ⇧⌘N and ⌥⌘N open a note, web or chat window, ⌘, opens the AI settings, ⌘Q quits.
 - On a display **without a camera housing** the island is a small pill at the top centre.
 - The title of every window is the name of the app, never your content: capture software can list window titles.
 
@@ -157,7 +157,7 @@ A new `status` line is printed whenever the verified state changes. `--fail-clos
 Add the package:
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.4.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.5.0")
 ```
 
 **Hide a window you already have.** Call this once, before the window is shown.
@@ -237,16 +237,27 @@ try ToolRegistry.shared.register(CountdownTool.self)
 
 [docs/TOOLS.md](docs/TOOLS.md) has the interface and its rules. It is new and will change before 1.0. One rule is worth knowing early: a tool that captures the screen, the system's sound or the camera and lets a model answer freely about it cannot be hidden. It gets a window that everyone watching your screen can see.
 
+## Models
+
+The AI chat asks a model and writes the answer into the island or a window, where your viewers do not see it. It answers what you type. It does not look at your screen, listen to the sound or use the camera.
+
+- It works with the **Claude API** or the **OpenAI API** and a key of your own. Enter it under **⋯ › AI Settings…**. The key is kept in your login keychain, and the window you paste it into is hidden from screen sharing too.
+- What you type goes from your Mac straight to the service you chose. OffAir has no server, no account and no telemetry. The chat says where a question will go before you send the first one.
+- The conversation is kept in memory and is gone when you close the window or quit.
+- The requests are written from the two services' documentation. No request has been sent to either service yet, so treat the chat as untried until you have used it with your key.
+
+Tools of your own reach the same models through `context.ai`. [docs/AI.md](docs/AI.md) has what is sent, where the keys are, and how to add another service.
+
 ## Layout
 
 | Path | What is in it |
 |---|---|
 | `Sources/OffAir` | The library. No dependencies beyond AppKit, WebKit and SwiftUI. |
-| `Sources/OffAirKit` | What a tool is: the protocol, the manifest, the registry. |
+| `Sources/OffAirKit` | What a tool is: the protocol, the manifest, the registry. In `AI`, the way to the models. |
 | `Sources/OffAirApp` | The app and the `offair` command, built on both. Its own tools are in `Tools`. |
 | `Tests` | Tests that talk to the real window server. `scripts/test.sh` runs them. |
 | `scripts` | `make-app.sh` bundles the app, `make-icon.swift` draws its icon. |
-| `docs` | How it works, what was tested, and how to write a tool. |
+| `docs` | How it works, what was tested, how to write a tool, and how the models are reached. |
 
 The test windows are fully transparent, so running the tests does not flash anything on your screen, and none of them takes the keyboard. Two tests reach outside the test run and are left out unless you ask for them. `OFFAIR_KEYBOARD_TEST=1` adds the one that takes the keyboard for a moment, the way a click into the island does: keep your hands off the keyboard while it runs, because a key pressed then goes to the test and can end the run early. `OFFAIR_POINTER_TEST=1` adds the one with the real pointer, which shows an island on screen.
 

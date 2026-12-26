@@ -154,6 +154,8 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     private let slots: [ToolSlot]
     private var current: ToolSlot?
     private let link: HostSurface
+    /// The models the island's tools may ask.
+    private let ai: AIService
 
     /// The tools the island offers, in order.
     var tools: [ToolManifest] { slots.map(\.manifest) }
@@ -205,7 +207,8 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     ///   - isProtected: Start hidden from screen sharing.
     ///   - size: Size when open. Leave out to use the size chosen last time.
     ///   - registry: Where the tools come from. Leave out to use the app's.
-    init(geometry: IslandGeometry? = nil, isProtected: Bool = true, size: Size? = nil, registry: ToolRegistry? = nil) {
+    ///   - ai: The models the tools may ask. Leave out to use the app's.
+    init(geometry: IslandGeometry? = nil, isProtected: Bool = true, size: Size? = nil, registry: ToolRegistry? = nil, ai: AIService? = nil) {
         let placed = geometry ?? IslandGeometry.current(ear: IslandController.storedEar)
         self.geometry = placed
         followsScreen = geometry == nil
@@ -213,6 +216,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
         // The island is a hidden place. A tool that is declared visible gets a window instead.
         slots = (registry ?? BuiltInTools.registry).available.filter { $0.manifest.surface == .hidden }.map { ToolSlot($0) }
         link = HostSurface(placement: .island)
+        self.ai = ai ?? AIService.shared
         pane = OffAirWindow(contentRect: placed.collapsedFrame, styleMask: IslandPanel.style, isProtected: isProtected, windowClass: IslandPanel.self)
         super.init()
         link.host = self
@@ -662,7 +666,8 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
         guard let slot = slots.first(where: { $0.manifest.id == id }) else { return }
         current = slot
         if slot.tool == nil {
-            let tool = slot.type.init(context: ToolContext(settings: ToolSettings(toolID: id), surface: link))
+            let tool = slot.type.init(context: ToolContext(settings: ToolSettings(toolID: id), surface: link,
+                                                           ai: ToolAI(service: ai, manifest: slot.manifest)))
             let view = tool.makeView()
             view.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(view)

@@ -40,22 +40,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let session: ShowSession?
     /// The tools the app offers.
     let registry: ToolRegistry
+    /// The models the tools may ask.
+    let ai: AIService
     private let toolCommands = ToolCommandMenu()
+    /// The window where keys are entered, while it is open.
+    private weak var settingsPane: PaneController?
 
     /// The shortcuts for a new window. They belong to the app, not to the tools, so that two tools cannot ask for the same one.
     private static let newWindowShortcuts: [String: (key: String, modifiers: NSEvent.ModifierFlags)] = [
         "note": ("n", .command),
         "web": ("n", [.command, .shift]),
+        "chat": ("n", [.command, .option]),
     ]
 
     /// - Parameters:
     ///   - show: Options of `offair show`, or `nil` when the app was simply opened.
     ///   - registry: Where the tools come from. Leave out to use the app's.
-    init(show: ShowOptions?, registry: ToolRegistry? = nil) {
+    ///   - ai: The models the tools may ask. Leave out to use the app's, with keys from the keychain.
+    init(show: ShowOptions?, registry: ToolRegistry? = nil, ai: AIService? = nil) {
         session = show.map(ShowSession.init)
         self.registry = registry ?? BuiltInTools.registry
+        let models = ai ?? AIService.shared
+        self.ai = models
         super.init()
         toolCommands.currentTool = { [weak self] in self?.currentSurface?.currentTool }
+        if models.providers.isEmpty {
+            // Keys are filed under the app's identifier: a build under another name keeps its own.
+            let identifier = Strings.bundleInfo(executable: Bundle.main.executableURL)?["CFBundleIdentifier"] as? String
+            models.addAPIProviders(secrets: KeychainStore(service: identifier ?? "io.github.remyuu.offair"))
+        }
+        models.showSettings = { [weak self] in self?.showAISettings() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -97,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @discardableResult
     func openIsland(isProtected: Bool = true) -> IslandController {
         if let island { return island }
-        let created = IslandController(isProtected: isProtected, registry: registry)
+        let created = IslandController(isProtected: isProtected, registry: registry, ai: ai)
         created.menuProvider = { [weak self] island in self?.commandMenu(for: island) ?? NSMenu() }
         created.onClose = { [weak self, weak created] in
             guard let self, let created else { return }
@@ -113,7 +127,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Opens a window for a tool.
     @discardableResult
     func openPane(_ tool: OffAirTool.Type, frame: NSRect? = nil, isProtected: Bool = true) -> PaneController {
-        let pane = PaneController(tool: tool, frame: frame ?? nextFrame(tool.manifest.window.defaultSize), isProtected: isProtected)
+        adopt(PaneController(tool: tool, frame: frame ?? nextFrame(tool.manifest.window.defaultSize), isProtected: isProtected, ai: ai))
+    }
+
+    /// Opens the window where keys are entered and a service is chosen, or brings it forward.
+    @discardableResult
+    func showAISettings() -> PaneController {
+        Foreground.take()
+        if let settingsPane {
+            settingsPane.pane.window.makeKeyAndOrderFront(nil)
+            return settingsPane
+        }
+        let models = ai
+        let pane = adopt(PaneController(manifest: SettingsTool.manifest, frame: nextFrame(SettingsTool.manifest.window.defaultSize), ai: ai) {
+            SettingsTool(context: $0, service: models)
+        })
+        settingsPane = pane
+        return pane
+    }
+
+    /// Takes a new window into the app's care and shows it.
+    private func adopt(_ pane: PaneController) -> PaneController {
         pane.menuProvider = { [weak self] pane in self?.commandMenu(for: pane) ?? NSMenu() }
         pane.onClose = { [weak self] closed in
             self?.panes.removeAll { $0 === closed }
@@ -217,6 +251,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func openHelp() { NSWorkspace.shared.open(PaneController.helpURL) }
 
+    @objc private func openAISettings() { showAISettings() }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let chosen = surface(for: item)
         switch item.action {
@@ -307,6 +343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(.separator())
         newWindowItems().forEach(menu.addItem)
         menu.addItem(.separator())
+        add(Strings.aiSettings, #selector(openAISettings), ",")
+        menu.addItem(.separator())
         add(Strings.helpOnline, #selector(openHelp))
         add(Strings.about, #selector(showAbout))
         menu.addItem(item(Strings.quit, #selector(NSApplication.terminate(_:)), "q"))
@@ -329,6 +367,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         add(Strings.appName, [
             item(Strings.about, #selector(showAbout), mine: true),
+            .separator(),
+            item(Strings.aiSettings, #selector(openAISettings), ",", mine: true),
             .separator(),
             item(Strings.quit, #selector(NSApplication.terminate(_:)), "q"),
         ])

@@ -179,6 +179,67 @@ enum Strings {
             return tr("New \(name) Window", "新建\(name)窗口", "新規\(name)ウインドウ")
         }
     }
+    // Models
+    static let aiSettings = tr("AI Settings…", "AI 设置…", "AI 設定…")
+    static let chatPrompt = tr("Ask a question", "输入问题", "質問を入力")
+    static let tipSend = tr("Send", "发送", "送信")
+    static let tipStop = tr("Stop", "停止", "停止")
+    static let newConversation = tr("New Conversation", "新对话", "新規会話")
+    static func chatEmpty(service: String, model: String) -> String {
+        tr("What you type here is sent to \(service), model \(model), with your own key. The conversation is not saved.",
+           "你在这里输入的内容，会用你自己的密钥发给 \(service)（模型 \(model)）。对话不会保存。",
+           "ここに入力した内容は、自分のキーで \(service)（モデル \(model)）に送られます。会話は保存されません。")
+    }
+    static let chatNoKey = tr("No key yet. Choose AI Settings (⌘,) and enter one.",
+                              "还没有密钥。打开“AI 设置”（⌘,）填一个。",
+                              "キーがまだありません。「AI 設定」（⌘,）で入力してください。")
+    static let chatNoService = tr("No service is set up.", "还没有可用的服务。", "利用できるサービスがありません。")
+    static let chatRefused = tr("The service declined to answer this.", "服务拒绝回答这个问题。", "サービスがこの質問への回答を断りました。")
+    static let chatCutOff = tr("The answer was cut off at the length limit.", "回答达到长度上限，被截断了。", "回答は長さの上限で打ち切られました。")
+    static let toolsAsk = tr("Tools ask", "工具使用", "ツールが使うサービス")
+    static let keyLabel = tr("Key", "密钥", "キー")
+    static let modelLabel = tr("Model", "模型", "モデル")
+    static let keyPlaceholder = tr("Paste the API key and press Return", "粘贴 API 密钥，然后按回车", "API キーをペーストして Return")
+    static let keyStored = tr("A key is stored in your keychain.", "密钥已存在你的钥匙串里。", "キーはキーチェーンに保存されています。")
+    static let keyMissing = tr("No key yet.", "还没有密钥。", "キーはまだありません。")
+    static let keyUnreadable = tr("The key could not be read from the keychain.", "无法从钥匙串读取密钥。", "キーチェーンからキーを読み出せませんでした。")
+    static let removeKey = tr("Remove Key", "移除密钥", "キーを削除")
+    static let checkKey = tr("Check", "检查", "確認")
+    static let checking = tr("Asking the service…", "正在询问服务…", "サービスに問い合わせ中…")
+    static let keyAccepted = tr("The service accepts the key.", "服务接受这个密钥。", "サービスがキーを受け付けました。")
+    static let settingsNote = tr(
+        "Keys are kept in your login keychain and go only to the service they belong to. What you send to a model travels from this Mac straight to that service.",
+        "密钥存在你的登录钥匙串里，只会发给它所属的服务。你发给模型的内容从这台 Mac 直接送到那家服务。",
+        "キーはログインキーチェーンに保存され、そのキーのサービスにだけ送られます。モデルに送る内容は、この Mac からそのサービスへ直接送られます。")
+
+    /// Why a request to a model failed, in the user's language. A message that comes from the service is passed on as it is.
+    static func describe(_ error: Error) -> String {
+        guard let error = error as? AIError else { return "\(error)" }
+        func with(_ text: String, _ detail: String) -> String { detail.isEmpty ? text : text + " " + detail }
+        switch error {
+        case .missingKey:
+            return chatNoKey
+        case .noProvider, .notDeclared:
+            return chatNoService
+        case .unreadableKey:
+            return keyUnreadable
+        case .rejectedKey:
+            return tr("The service did not accept the key.", "服务没有接受这个密钥。", "サービスがキーを受け付けませんでした。")
+        case .rateLimited(let detail):
+            return with(tr("Too many requests, or the account's limit is reached.", "请求太多，或账户额度已用完。", "リクエストが多すぎるか、アカウントの上限に達しました。"), detail)
+        case .overloaded:
+            return tr("The service is busy. Try again in a moment.", "服务繁忙，请稍后再试。", "サービスが混み合っています。少し待ってからやり直してください。")
+        case .invalidRequest(let detail):
+            return with(tr("The service did not accept the request.", "服务没有接受这个请求。", "サービスがリクエストを受け付けませんでした。"), detail)
+        case .service(let status, let detail):
+            return with(tr("The service failed (\(status)).", "服务出错（\(status)）。", "サービスでエラーが起きました（\(status)）。"), detail)
+        case .network(let detail):
+            return with(tr("The service could not be reached.", "连接不上服务。", "サービスに接続できませんでした。"), detail)
+        case .interrupted:
+            return tr("The answer stopped before it was over.", "回答没有结束就中断了。", "回答が途中で止まりました。")
+        }
+    }
+
     static let bannerVisibleIsland = tr("Everyone watching your screen can see this",
                                         "正在看你屏幕的人看得到这里的内容",
                                         "画面を見ている全員にこの内容が見えています")

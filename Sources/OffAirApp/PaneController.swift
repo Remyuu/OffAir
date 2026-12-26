@@ -91,13 +91,19 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     /// - Parameters:
     ///   - type: The tool the window shows.
     ///   - frame: The outer frame of the window, in AppKit screen coordinates.
-    init(tool type: OffAirTool.Type, frame: NSRect, isProtected: Bool = true) {
-        let manifest = type.manifest
+    ///   - ai: The models the tool may ask. Leave out to use the app's.
+    convenience init(tool type: OffAirTool.Type, frame: NSRect, isProtected: Bool = true, ai: AIService? = nil) {
+        self.init(manifest: type.manifest, frame: frame, isProtected: isProtected, ai: ai) { type.init(context: $0) }
+    }
+
+    /// A window for a tool that the caller makes, for a tool that takes more than a context.
+    init(manifest: ToolManifest, frame: NSRect, isProtected: Bool = true, ai: AIService? = nil, make: (ToolContext) -> OffAirTool) {
         let link = HostSurface(placement: .window)
         self.manifest = manifest
         self.link = link
         pane = OffAirWindow(contentRect: frame, isProtected: isProtected && manifest.surface == .hidden)
-        tool = type.init(context: ToolContext(settings: ToolSettings(toolID: manifest.id), surface: link))
+        tool = make(ToolContext(settings: ToolSettings(toolID: manifest.id), surface: link,
+                                ai: ToolAI(service: ai ?? AIService.shared, manifest: manifest)))
         super.init()
         link.host = self
 

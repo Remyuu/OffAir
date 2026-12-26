@@ -1,6 +1,6 @@
 import AppKit
 
-let offairVersion = "0.4.0"
+let offairVersion = "0.5.0"
 
 let usage = """
 OffAir \(offairVersion) — a place on your screen that you can see and your screen share cannot.

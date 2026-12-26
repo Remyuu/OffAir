@@ -3,16 +3,19 @@ import OffAir
 
 /// What a tool is given when it is created.
 ///
-/// Later versions add to it: access to models, and to the screen and the system's sound.
+/// Later versions add to it: access to the screen and to the system's sound.
 public struct ToolContext {
     /// The tool's own settings.
     public let settings: ToolSettings
     /// The island or the window the tool is shown in.
     public let surface: ToolSurface
+    /// The models the user has set up, for a tool that declared that it uses one.
+    public let ai: ToolAI
 
-    public init(settings: ToolSettings, surface: ToolSurface) {
+    public init(settings: ToolSettings, surface: ToolSurface, ai: ToolAI = .none) {
         self.settings = settings
         self.surface = surface
+        self.ai = ai
     }
 }
 

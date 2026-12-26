@@ -10,6 +10,7 @@ import AppKit
 ///    A file panel is shown through `ToolSurface.present(_:completion:)`.
 /// 2. **What the tool needs is declared up front**, in its manifest, before any of it runs.
 /// 3. **A tool works only while it is in front.** It starts in `activate()` and stops in `deactivate()`.
+///    An answer the user asked a model for may arrive after that. Nothing new is captured or asked.
 /// 4. **Content does not leak.** Text goes into `OffAirTextView` and web pages into `OffAirWebView`,
 ///    and nothing of the content goes into a window title, a tooltip or a notification.
 /// 5. **Registration is one line**: `try ToolRegistry.shared.register(MyTool.self)`.
@@ -29,7 +30,7 @@ public protocol OffAirTool: AnyObject {
     func activate()
 
     /// The tool left the front: the island closed, the user switched to another tool, or its window went away.
-    /// Stop capturing and stop requests here.
+    /// Stop capturing here, and start no new request. An answer that is on its way may finish.
     func deactivate()
 
     /// The view that gets the keyboard when the user clicks into the tool or switches to it.

@@ -4,7 +4,7 @@ import OffAirKit
 import UniformTypeIdentifiers
 
 /// A scroll bar that draws its knob only.
-private final class IslandScroller: NSScroller {
+final class IslandScroller: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { self == IslandScroller.self }
     override func drawKnobSlot(in slotRect: NSRect, highlight flag: Bool) {}
 }

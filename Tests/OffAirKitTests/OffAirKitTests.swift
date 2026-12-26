@@ -106,3 +106,20 @@ private func manifest(_ id: String = "tool", name: [String: String] = ["en": "To
     settings.set(nil, for: "language")
     #expect(settings.string("language") == nil)
 }
+
+// The keychain itself. Off unless OFFAIR_KEYCHAIN_TEST is set: it writes an entry of its own into the
+// login keychain and removes it again, and a locked keychain asks for its password.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["OFFAIR_KEYCHAIN_TEST"] != nil))
+func keychainKeepsAndForgetsASecret() throws {
+    let store = KeychainStore(service: "offair-tests-" + UUID().uuidString)
+    #expect(try store.secret(for: "key") == nil)
+    try store.setSecret("first", for: "key")
+    #expect(try store.secret(for: "key") == "first")
+    try store.setSecret("second 世界", for: "key")
+    #expect(try store.secret(for: "key") == "second 世界")
+    #expect(try store.secret(for: "another") == nil)
+    try store.setSecret(nil, for: "key")
+    #expect(try store.secret(for: "key") == nil)
+    try store.setSecret("", for: "key")
+    try store.setSecret(nil, for: "never stored")
+}

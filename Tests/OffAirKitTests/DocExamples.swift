@@ -3,7 +3,7 @@ import OffAir
 import OffAirKit
 import Testing
 
-// The code shown in docs/TOOLS.md and in the README, kept here so that it keeps compiling.
+// The code shown in docs/TOOLS.md, docs/AI.md and the README, kept here so that it keeps compiling.
 
 @MainActor
 final class CountdownTool: OffAirTool {
@@ -65,4 +65,90 @@ private final class StandInSurface: ToolSurface {
     tool.deactivate()
     #expect(tool.preferredFirstResponder == nil)
     #expect(tool.menuItems().isEmpty)
+}
+
+// The code shown in docs/AI.md.
+
+@MainActor
+final class RewordTool: OffAirTool {
+    static let manifest = ToolManifest(
+        id: "reword",
+        name: ["en": "Reword", "zh-Hans": "改写", "ja": "言い換え"],
+        symbol: "text.quote",
+        needs: [.aiAnswer, .network])
+
+    let output = OffAirTextView.makeScrollable()
+    private let context: ToolContext
+    private var answering: Task<Void, Never>?
+
+    init(context: ToolContext) {
+        self.context = context
+    }
+
+    func makeView() -> NSView { output.scrollView }
+
+    func reword(_ text: String) {
+        answering?.cancel()
+        output.textView.string = ""
+        let stream = context.ai.respond(AIRequest(instructions: "Say this more simply.", prompt: text, preference: .fast))
+        answering = Task { [weak self] in
+            do {
+                for try await event in stream {
+                    switch event {
+                    case .text(let piece):
+                        self?.output.textView.string += piece
+                    case .finished(let finish):
+                        // What a service wrote before it declined is not an answer.
+                        if case .refused = finish.reason { self?.output.textView.string = "" }
+                    }
+                }
+            } catch {
+                self?.output.textView.string = "\(error)"
+            }
+        }
+    }
+}
+
+/// Answers with the question itself, a word at a time. For trying a tool without a key.
+struct EchoProvider: AIProvider {
+    let id = "echo"
+    let name = "Echo"
+    let supports: Set<AIFeature> = [.text, .streaming]
+    let model = "echo-1"
+
+    func status() async -> ProviderStatus { .ready }
+    func verify() async throws {}
+
+    func respond(_ request: AIRequest) -> AsyncThrowingStream<AIEvent, Error> {
+        let words = (request.messages.last?.text ?? "").split(separator: " ")
+        return AsyncThrowingStream { continuation in
+            for (index, word) in words.enumerated() {
+                continuation.yield(.text((index == 0 ? "" : " ") + word))
+            }
+            continuation.yield(.finished(AIFinish(reason: .complete, model: "echo-1")))
+            continuation.finish()
+        }
+    }
+}
+
+@MainActor
+@Test func theToolFromTheDocumentationAsksAModel() async throws {
+    let service = AIService(settings: AISettings(defaults: try #require(UserDefaults(suiteName: "offair-tests-" + UUID().uuidString))))
+    service.add(EchoProvider())
+    #expect(service.current?.name == "Echo")
+
+    let tool = RewordTool(context: ToolContext(settings: ToolSettings(toolID: "reword"), surface: StandInSurface(),
+                                               ai: ToolAI(service: service, manifest: RewordTool.manifest)))
+    _ = tool.makeView()
+    tool.reword("One two three")
+    for _ in 0..<200 where tool.output.textView.string != "One two three" {
+        try await Task.sleep(nanoseconds: 25_000_000)
+    }
+    #expect(tool.output.textView.string == "One two three")
+
+    // The countdown declares no model, so it gets no answer.
+    let undeclared = ToolAI(service: service, manifest: CountdownTool.manifest)
+    await #expect(throws: AIError.notDeclared(tool: "countdown")) {
+        for try await _ in undeclared.respond(AIRequest(prompt: "Hello")) {}
+    }
 }
