@@ -88,7 +88,10 @@ public struct OpenAIProvider: AIProvider {
 
     public func respond(_ request: AIRequest) -> AsyncThrowingStream<AIEvent, Error> {
         // Freeze the choice at submission, before the stream starts on its own task.
-        let selected = model
+        respond(request, model: model)
+    }
+
+    func respond(_ request: AIRequest, model selected: String) -> AsyncThrowingStream<AIEvent, Error> {
         return AnswerStream.run(OpenAIAnswer.self, provider: id, transport: transport) {
             try Self.urlRequest(for: request, model: selected, key: try key(), baseURL: baseURL)
         }

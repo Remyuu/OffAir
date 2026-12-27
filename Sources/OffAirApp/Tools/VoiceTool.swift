@@ -45,6 +45,9 @@ class VoiceTool: NSObject, OffAirTool {
         self.speech = speech
         (scroll, output) = OffAirTextView.makeScrollable()
         super.init()
+        input.heading = tr("Audio source", "音频来源", "音声入力")
+        from.heading = tr("Source language", "原文语言", "入力言語")
+        to.heading = tr("Target language", "目标语言", "出力言語")
         input.addItems(withTitles: [tr("Microphone", "麦克风", "マイク"), tr("System audio", "系统声音", "システム音声")])
         from.addItems(withTitles: languages)
         to.addItems(withTitles: languages)
@@ -131,7 +134,7 @@ class VoiceTool: NSObject, OffAirTool {
     func activate() {
         if !listening && !isAnswering {
             destination = context.ai.destination
-            status.stringValue = destination.map { "\($0.service) · \($0.model)" } ?? Strings.chatNoService
+            status.stringValue = destination.map { "\($0.service) · \($0.model)" } ?? Strings.aiNoService
             caption.stringValue = Self.manifest.localizedName
         }
         output.placeholder = tr("Speech is transcribed on this Mac. Each phrase goes to the selected model.",
@@ -202,7 +205,7 @@ class VoiceTool: NSObject, OffAirTool {
 
     private func destinationMatches() -> Bool {
         let current = context.ai.destination
-        guard current != nil else { status.stringValue = Strings.chatNoService; return false }
+        guard current != nil else { status.stringValue = Strings.aiNoService; return false }
         guard destination?.service == current?.service, destination?.model == current?.model else {
             stop()
             destination = current
@@ -235,8 +238,8 @@ class VoiceTool: NSObject, OffAirTool {
                             finished = true
                             if case .refused = finish.reason {
                                 self.output.textStorage?.deleteCharacters(in: NSRange(location: start, length: self.output.string.utf16.count - start))
-                                self.line(Strings.chatRefused)
-                            } else if finish.reason == .lengthLimit { self.line("\n" + Strings.chatCutOff) }
+                                self.line(Strings.aiRefused)
+                            } else if finish.reason == .lengthLimit { self.line("\n" + Strings.aiCutOff) }
                         }
                     }
                     guard !Task.isCancelled else { return }

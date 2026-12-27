@@ -15,10 +15,11 @@ final class SettingsTool: NSObject, OffAirTool {
     let state = NSTextField(labelWithString: "")
     let save = NSButton(title: Strings.tr("Save", "保存", "保存"), target: nil, action: nil)
     let remove = NSButton(title: Strings.removeKey, target: nil, action: nil)
-    let model = NSPopUpButton()
+    let model = TaskMenu()
     let check = NSButton(title: Strings.checkKey, target: nil, action: nil)
     let result = NSTextField(wrappingLabelWithString: "")
 
+    private let compact: Bool
     private let service: AIService
     private var provider: OpenAIProvider? { service.provider(id: OpenAIProvider.providerID) as? OpenAIProvider }
     private var pending: Task<Void, Never>?
@@ -30,6 +31,7 @@ final class SettingsTool: NSObject, OffAirTool {
 
     init(context: ToolContext, service: AIService) {
         self.service = service
+        compact = context.surface.placement == .island
         super.init()
     }
 
@@ -37,8 +39,8 @@ final class SettingsTool: NSObject, OffAirTool {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 18, right: 22)
+        stack.spacing = compact ? 6 : 10
+        stack.edgeInsets = NSEdgeInsets(top: compact ? 10 : 18, left: 22, bottom: compact ? 10 : 18, right: 22)
         func row(_ view: NSView) {
             stack.addArrangedSubview(view)
             view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44).isActive = true
@@ -71,26 +73,25 @@ final class SettingsTool: NSObject, OffAirTool {
         row(heading(Strings.keyLabel, state, buttons: [remove]))
         let entry = NSStackView(views: [keyField, save])
         row(entry)
-        stack.setCustomSpacing(18, after: entry)
+        stack.setCustomSpacing(compact ? 8 : 18, after: entry)
 
         let divider = NSBox()
         divider.boxType = .separator
         row(divider)
-        stack.setCustomSpacing(16, after: divider)
+        stack.setCustomSpacing(compact ? 8 : 16, after: divider)
 
         row(heading(Strings.modelLabel, NSTextField(labelWithString: Strings.modelScope)))
         model.setAccessibilityLabel(Strings.modelLabel)
-        model.autoenablesItems = false
+        model.heading = Strings.modelLabel
+        model.controlSize = compact ? .small : .regular
         for group in OpenAIProvider.modelGroups {
-            if model.numberOfItems > 0 { model.menu?.addItem(.separator()) }
             for id in group {
                 model.addItem(withTitle: Strings.modelTitle(id))
                 model.lastItem?.representedObject = id
                 model.lastItem?.toolTip = id
             }
         }
-        model.target = self
-        model.action = #selector(chooseModel)
+        model.onChange = { [weak self] in self?.chooseModel() }
         model.isEnabled = provider != nil
         if let selected = provider?.model { model.selectItem(at: model.indexOfItem(withRepresentedObject: selected)) }
         row(model)
@@ -103,7 +104,7 @@ final class SettingsTool: NSObject, OffAirTool {
         result.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let verification = NSStackView(views: [check, result])
         row(verification)
-        stack.setCustomSpacing(16, after: verification)
+        stack.setCustomSpacing(compact ? 8 : 16, after: verification)
 
         let note = NSTextField(wrappingLabelWithString: Strings.settingsNote)
         note.font = .systemFont(ofSize: 12)
@@ -149,10 +150,11 @@ final class SettingsTool: NSObject, OffAirTool {
     private func refresh() {
         pending?.cancel()
         listed = nil
+        if let selected = provider?.model { model.selectItem(at: model.indexOfItem(withRepresentedObject: selected)) }
         updateModels()
         check.isEnabled = false
         guard let provider else {
-            state.stringValue = Strings.chatNoService
+            state.stringValue = Strings.aiNoService
             save.isEnabled = false
             keyField.isEnabled = false
             return

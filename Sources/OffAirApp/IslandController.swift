@@ -108,12 +108,14 @@ private final class IslandRootView: NSView {
 private final class ToolSlot {
     let type: OffAirTool.Type
     let manifest: ToolManifest
+    let destination: Workspace.Destination
     var tool: OffAirTool?
     var view: NSView?
     /// The tool was told that it is in front and has not been told otherwise since.
     var isActive = false
 
-    init(_ type: OffAirTool.Type) {
+    init(_ type: OffAirTool.Type, destination: Workspace.Destination? = nil) {
+        self.destination = destination ?? .tool(type.manifest.id)
         self.type = type
         manifest = type.manifest
     }
@@ -152,14 +154,29 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     /// The tools of the island: those that fit the island and run on this system.
     private let registry: ToolRegistry
-    private let allSlots: [ToolSlot]
-    private var slots: [ToolSlot] { allSlots.filter { !registry.disabled.contains($0.manifest.id) } }
+    var catalog: PluginCatalog? { didSet { updateToolButton() } }
+    let usageReader = MacUsageReader()
+    var makeScreenSource: () -> ScreenRegionSource = { RegionPicker() }
+    private let builtIns: [ToolSlot]
+    private var extras: [Workspace.Destination: ToolSlot] = [:]
+    private var history: [ToolSlot] = []
+    private var allSlots: [ToolSlot] { builtIns + extras.values }
+    private var slots: [ToolSlot] { builtIns.filter { !registry.disabled.contains($0.manifest.id) } }
     var openStore: (() -> Void)?
     var openWorkspace: ((String) -> Void)?
 
     func refreshTools() {
-        if let current, registry.disabled.contains(current.manifest.id), let first = slots.first {
-            showTool(first.manifest.id)
+        func valid(_ slot: ToolSlot) -> Bool {
+            if case .template(let id) = slot.destination {
+                return !registry.disabled.contains("solve") && catalog?.tasks.contains { $0.id == id } == true
+            }
+            return !registry.disabled.contains(slot.manifest.id)
+        }
+        if let current, !valid(current), let first = slots.first { showTool(first.manifest.id) }
+        history.removeAll { !valid($0) }
+        for (page, slot) in extras where !valid(slot) {
+            slot.view?.removeFromSuperview()
+            extras.removeValue(forKey: page)
         }
         if let palette { showPalette(palette.placement) }
         updatePages()
@@ -186,11 +203,12 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     private let pageGlyph = NSImageView()
     private let expandedView = NSView()
     private let chip = StatusPill()
+    private let back = SymbolButton(symbol: "chevron.left", tip: Strings.tipBack)
     private let toolButton = SymbolButton(symbol: "square.grid.2x2", tip: Strings.tipTools)
     private let pinButton = SymbolButton(symbol: "pin", tip: Strings.tipKeepOpen)
     private let moreButton = SymbolButton(symbol: "ellipsis", tip: Strings.tipMore)
     private let banner = Banner()
-    private let body = NSView()
+    private let body = ChoiceHost()
     private var bodyTop: NSLayoutConstraint!
     private(set) var palette: ToolPalette?
     private var detailsHost: NSView?
@@ -208,7 +226,9 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     private var pendingExpand: Timer?
     private var lastReasonToStayOpen = Date.distantPast
     private var holdOpenUntil = Date.distantPast
-    private var menuIsOpen = false
+    // Editing and third-party context menus may still track outside the panel.
+    private let trackingMenus = NSHashTable<NSMenu>.weakObjects()
+    private var menuIsOpen: Bool { trackingMenus.anyObject != nil }
     /// The island's panel is the key window. Kept here because a replaced panel cannot be asked any more.
     private var isKey = false
 
@@ -230,7 +250,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
         // A tool with a large layout opens in its own protected window.
         let source = registry ?? BuiltInTools.registry
         self.registry = source
-        allSlots = source.tools.filter { $0.manifest.isAvailable && $0.manifest.surface == .hidden }.map { ToolSlot($0) }
+        builtIns = source.tools.filter { $0.manifest.isAvailable && $0.manifest.surface == .hidden }.map { ToolSlot($0) }
         link = HostSurface(placement: .island)
         self.ai = ai ?? AIService.shared
         pane = OffAirWindow(contentRect: placed.collapsedFrame, styleMask: IslandPanel.style, isProtected: isProtected, windowClass: IslandPanel.self)
@@ -297,7 +317,13 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
         expandedView.alphaValue = 0
         shape.addSubview(expandedView)
 
+        body.onPanelChange = { [weak self] in
+            guard let self, self.isExpanded else { return }
+            self.layoutOpen()
+        }
         chip.isCompact = true
+        back.target = self
+        back.action = #selector(goBack)
         chip.target = self
         chip.action = #selector(toggleDetails)
         toolButton.target = self
@@ -307,18 +333,19 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
         moreButton.target = self
         moreButton.action = #selector(showMenu)
 
-        for view in [chip, toolButton, pinButton, moreButton, banner, body] as [NSView] {
+        for view in [chip, back, toolButton, pinButton, moreButton, banner, body] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             expandedView.addSubview(view)
         }
 
-        headerConstraints = [chip, toolButton, pinButton, moreButton].map {
+        headerConstraints = [chip, back, toolButton, pinButton, moreButton].map {
             $0.centerYAnchor.constraint(equalTo: expandedView.topAnchor, constant: geometry.headerHeight / 2)
         }
         bannerTop = banner.topAnchor.constraint(equalTo: expandedView.topAnchor, constant: geometry.headerHeight)
         bannerHeight = banner.heightAnchor.constraint(equalToConstant: 0)
         bodyTop = body.topAnchor.constraint(equalTo: banner.bottomAnchor)
         NSLayoutConstraint.activate(headerConstraints + [
+            back.leadingAnchor.constraint(equalTo: chip.trailingAnchor, constant: 2),
             chip.leadingAnchor.constraint(equalTo: expandedView.leadingAnchor, constant: 10),
             moreButton.trailingAnchor.constraint(equalTo: expandedView.trailingAnchor, constant: -8),
             pinButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor, constant: -1),
@@ -386,6 +413,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
             }
         } else {
             stopPolling()
+            body.dismissChoices()
             closePalette()
             giveUpKey()
             compactView.isHidden = false
@@ -540,16 +568,26 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     private var expandedFrame: NSRect {
         var wanted = size.points
         if currentTool is SolveTool, size == .medium { wanted.height = 228 }
+        if currentTool is UsageTool { wanted.height = max(wanted.height, 360) }
+        if currentTool is PluginStoreTool { wanted.height = max(wanted.height, 332) }
+        if currentTool is SettingsTool {
+            wanted.width = max(wanted.width, 450)
+            wanted.height = max(wanted.height, 330)
+        }
         if currentTool is VoiceTool {
             wanted.width = max(wanted.width, 490)
             wanted.height = max(wanted.height, 290)
+        }
+        if body.panel != nil {
+            // Fit all five model rows without making the reading view permanently larger.
+            wanted.height = max(wanted.height, geometry.headerHeight + bannerHeight.constant + bodyTop.constant + 260)
         }
         if showsDetails, let details {
             wanted.height = max(wanted.height, geometry.headerHeight + bannerHeight.constant + details.view.fittingSize.height + 14 + bodyTop.constant)
         } else if palette != nil {
             // Reuse spare height before growing the panel. Keep enough room for each tool's controls.
             let content: CGFloat = currentTool is VoiceTool ? 250 : currentTool is SolveTool ? 188 : 118
-            wanted.height = max(wanted.height, geometry.headerHeight + bannerHeight.constant + bodyTop.constant + content)
+            wanted.height = max(wanted.height, geometry.headerHeight + bannerHeight.constant + (palette?.preferredHeight ?? 0) + content)
         }
         return geometry.expandedFrame(for: wanted)
     }
@@ -628,6 +666,9 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     private func startPolling() {
         guard pollTimer == nil else { return }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(menuBegan(_:)), name: NSMenu.didBeginTrackingNotification, object: nil)
+        center.addObserver(self, selector: #selector(menuEnded(_:)), name: NSMenu.didEndTrackingNotification, object: nil)
         let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
@@ -638,6 +679,29 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     private func stopPolling() {
         pollTimer?.invalidate()
         pollTimer = nil
+        let center = NotificationCenter.default
+        for name in [NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification] {
+            center.removeObserver(self, name: name, object: nil)
+        }
+        trackingMenus.removeAllObjects()
+    }
+
+    @objc private func menuBegan(_ note: Notification) {
+        guard let menu = note.object as? NSMenu else { return }
+        // Include menus opened by keyboard, SwiftUI pickers, and submenus. A menu in a
+        // separate workbench window should not pin an idle island.
+        guard menuIsOpen || NSApp.currentEvent?.window === pane.window ||
+              pointerIsInside || hasKeyboard else { return }
+        trackingMenus.add(menu)
+    }
+
+    @objc private func menuEnded(_ note: Notification) {
+        guard let menu = note.object as? NSMenu, trackingMenus.contains(menu) else { return }
+        trackingMenus.remove(menu)
+        if !menuIsOpen {
+            // Give the pointer time to travel back from the bottom of a long menu.
+            holdOpenUntil = max(holdOpenUntil, Date().addingTimeInterval(0.9))
+        }
     }
 
     /// Closes the open island once nothing holds it open any more.
@@ -655,6 +719,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     /// Escape closes the tool picker before dismissing the content underneath.
     func dismiss() {
+        if body.dismissChoices() { return }
         if palette != nil {
             closePalette()
             return
@@ -698,14 +763,52 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     /// Brings a tool to the front. The first time, this is what creates it.
     func showTool(_ id: String) {
-        guard let slot = slots.first(where: { $0.manifest.id == id }) else { return }
+        showPage(.tool(id))
+    }
+
+    @objc func goBack() {
+        guard let last = history.last else { return }
+        showPage(last.destination, returning: true)
+        focusContent()
+    }
+
+    /// Utilities and templates live in the same panel, outside the registry of selectable tools.
+    func showPage(_ destination: Workspace.Destination, returning: Bool = false) {
+        body.dismissChoices()
+        let type: OffAirTool.Type
+        var task: TaskPlugin?
+        switch destination {
+        case .tool(let id):
+            guard let slot = slots.first(where: { $0.manifest.id == id }) else { return }
+            type = slot.type
+        case .settings:
+            guard pane.setProtected(true) else { NSSound.beep(); return }
+            type = SettingsTool.self
+        case .store:
+            guard catalog != nil else { return }
+            type = PluginStoreTool.self
+        case .template(let id):
+            guard !registry.disabled.contains("solve"), let plugin = catalog?.tasks.first(where: { $0.id == id }) else { return }
+            type = SolveTool.self
+            task = plugin
+        }
         closePalette()
+        let slot = allSlots.first { $0.destination == destination } ?? ToolSlot(type, destination: destination)
+        if !builtIns.contains(where: { $0 === slot }) { extras[destination] = slot }
+        history.removeAll { $0 === slot }
+        if !returning, let current, current !== slot { history.append(current) }
         current = slot
         if slot.tool == nil {
-            let tool = slot.type.init(context: ToolContext(settings: ToolSettings(toolID: id), surface: link,
-                                                           ai: ToolAI(service: ai, manifest: slot.manifest),
-                                                           screen: slot.manifest.needs.contains(.screenCapture) ? RegionPicker() : nil))
+            let context = ToolContext(settings: ToolSettings(toolID: slot.manifest.id), surface: link,
+                                      ai: ToolAI(service: ai, manifest: slot.manifest),
+                                      screen: slot.manifest.needs.contains(.screenCapture) ? makeScreenSource() : nil)
+            let tool: OffAirTool
+            if destination == .settings { tool = SettingsTool(context: context, service: ai) }
+            else if destination == .store, let catalog { tool = PluginStoreTool(context: context, catalog: catalog) }
+            else if slot.type == UsageTool.self { tool = UsageTool(ledger: ai.usage ?? .shared, compact: true, reader: usageReader) }
+            else { tool = slot.type.init(context: context) }
             let view = tool.makeView()
+            if let task { (tool as? SolveTool)?.configure(plugin: task) }
             view.translatesAutoresizingMaskIntoConstraints = false
             body.addSubview(view)
             NSLayoutConstraint.activate([
@@ -745,11 +848,12 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     }
 
     private func updateToolButton() {
-        toolButton.isHidden = slots.count < 2 && palette == nil
+        back.isHidden = history.isEmpty || palette != nil || showsDetails
+        toolButton.isHidden = slots.count < 2 && palette == nil && catalog == nil
         if palette != nil {
             toolButton.symbolName = "xmark.circle.fill"
             toolButton.toolTip = Strings.closeTools
-        } else if slots.count == 2, let other = slots.first(where: { $0 !== current }) {
+        } else if catalog == nil, slots.count == 2, let other = slots.first(where: { $0 !== current }) {
             toolButton.symbolName = other.manifest.symbol
             toolButton.toolTip = Strings.tipShow(other.manifest)
         } else {
@@ -771,7 +875,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     @objc private func switchTool() {
         if palette != nil {
             closePalette()
-        } else if slots.count == 2, let other = slots.first(where: { $0 !== current }) {
+        } else if catalog == nil, slots.count == 2, let other = slots.first(where: { $0 !== current }) {
             showTool(other.manifest.id)
             focusContent()
         } else {
@@ -781,6 +885,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     /// The picker makes room above the tool, so browsing doesn't interrupt a running task.
     func showPalette(_ placement: ToolPlacement) {
+        body.dismissChoices()
         guard isExpanded, placement == .island || openWorkspace != nil else { return }
         let tools = registry.available.map { $0.manifest }
         guard !tools.isEmpty else { closePalette(); return }
@@ -798,9 +903,11 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
                 }
             }
             if openStore != nil {
-                picker.onStore = { [weak self] in
-                    self?.closePalette()
-                    self?.openStore?()
+                picker.onStore = { [weak self] placement in
+                    guard let self else { return }
+                    self.closePalette()
+                    if placement == .island { self.showPage(.store) }
+                    else { self.openStore?() }
                 }
             }
             picker.translatesAutoresizingMaskIntoConstraints = false
@@ -814,6 +921,8 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
             palette = picker
         }
         picker.display(tools, in: placement, currentID: currentToolID, canOpenWorkspace: openWorkspace != nil)
+        // Resize the panel before imposing the picker height on a small workbench.
+        layoutOpen()
         bodyTop.constant = picker.preferredHeight
         updateToolButton()
         layoutOpen()
@@ -924,6 +1033,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     /// Replaces the content with the explanation of the current state and the switch, or puts the content back.
     func setDetailsShown(_ shown: Bool) {
+        body.dismissChoices()
         closePalette()
         detailsHost?.removeFromSuperview()
         detailsHost = nil
@@ -967,11 +1077,8 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     @objc private func showMenu() {
         closePalette()
-        guard let menu = menuProvider?(self) else { return }
-        menuIsOpen = true
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: moreButton)
-        menuIsOpen = false
-        lastReasonToStayOpen = Date()
+        guard !body.dismissChoices(), let menu = menuProvider?(self) else { return }
+        body.present(menu)
     }
 
     // MARK: Window delegate
@@ -988,6 +1095,7 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
     }
 
     private func didClose() {
+        body.dismissChoices()
         for slot in allSlots where slot.isActive {
             slot.isActive = false
             slot.tool?.deactivate()

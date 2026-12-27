@@ -176,3 +176,11 @@ On Apple silicon with macOS 27.2.1, the release ZIP was unpacked and checked wit
 An isolated test app used a separate bundle identifier, a disposable signing key and a loopback server. The updater reported automatic checks and downloads enabled with an 86,400-second interval. Starting a background check from a simulated 0.7.9 downloaded and extracted the test build. After the test app quit, its replacement passed code signature verification and reported 0.8.0. This exercises the install path without waiting a day or replacing a running user copy. It does not test first-launch Gatekeeper approval on another Mac.
 
 The test list contained 86 tests. Counting unique completed tests across serial runs and smaller filtered retries, each of English, Simplified Chinese and Japanese had 83 passes. The same three opt-in checks for keyboard, real pointer and login keychain were skipped. Some runs ended early with a zero exit status, so the counts were checked by name against the test list.
+
+## 0.9.0 island, capture and usage
+
+Serial runs of `scripts/test.sh --no-parallel` completed in English, Simplified Chinese and Japanese. Each run reported 88 tests, with 84 passes and four opt-in checks skipped. The real hotkey registration test also passed separately with `OFFAIR_HOTKEY_TEST=1`. A targeted run with `OFFAIR_MENU_TEST=1` sent a click directly to a model tile inside a transparent island and verified that the selection changed, the panel returned to its reading size and the keyboard stayed with the previous app. Run these two filters separately. In a combined opt-in run the process exited after the click test without a completion summary.
+
+The three remaining optional checks use the real pointer (`OFFAIR_POINTER_TEST`), take keyboard focus (`OFFAIR_KEYBOARD_TEST`) or create and delete a temporary login keychain entry (`OFFAIR_KEYCHAIN_TEST`). They were left off.
+
+Tests with simulated input covered area and display capture, cancellation, deletion during a batch and changing the model for future submissions. A SQLite fixture covered session and proxy overlap, archived days and cache accounting. The README images use native views with simulated answers, speech and usage. The tests made no billable model requests. Meeting applications and macOS 13 were not retested for this release.

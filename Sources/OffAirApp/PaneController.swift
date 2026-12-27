@@ -96,7 +96,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     private let link: HostSurface
     private let ai: AIService
     private let navigation: NSView?
-    private let root = NSView()
+    private let root = ChoiceHost()
     private let banner = Banner()
     private var bannerHeight: NSLayoutConstraint!
     private let pill = StatusPill()
@@ -162,6 +162,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
         pane.onStatusChange = { [weak self] status in self?.statusChanged(status) }
         pane.onClose = { [weak self] in
             guard let self else { return }
+            self.root.dismissChoices()
             self.popover?.close()
             if self.isActive && !self.suspended {
                 self.isActive = false
@@ -191,6 +192,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     /// A page must never inherit an opt-out from protection on a different page.
     func display(_ next: PanePage) -> Bool {
         guard navigation != nil, pane.window.attachedSheet == nil else { return false }
+        root.dismissChoices()
         if page === next { return true }
         popover?.close()
         guard pane.setProtected(true) else { return false }
@@ -240,6 +242,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     /// Preserve in-memory work when a plugin is turned off. It receives no input while suspended.
     func setEnabled(_ enabled: Bool) {
         guard suspended == enabled else { return }
+        root.dismissChoices()
         suspended = !enabled
         if !enabled {
             pane.window.makeFirstResponder(nil)
@@ -262,6 +265,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
 
         banner.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(banner)
+        root.banner = banner
 
         disabledLabel.isHidden = true
         disabledLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -364,8 +368,8 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     @objc private func togglePin() { setPinned(!isPinned) }
 
     @objc private func showMenu() {
-        guard let menu = menuProvider?(self) else { return }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -6), in: moreButton)
+        guard !root.dismissChoices(), let menu = menuProvider?(self) else { return }
+        root.present(menu)
     }
 
     // MARK: Toolbar

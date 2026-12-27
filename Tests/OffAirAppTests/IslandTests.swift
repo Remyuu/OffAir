@@ -412,8 +412,9 @@ func islandOpensUnderTheRealPointer() throws {
         descendants(of: picker, as: NSButton.self).first { $0.identifier?.rawValue == id }
     }
     #expect(tile("usage")?.toolTip == UsageTool.manifest.localizedName)
-    #expect(!island.tools.contains { $0.id == "usage" })
-    #expect(island.tool("chat") == nil)
+    #expect(island.tools.contains { $0.id == "usage" })
+    #expect(tile("chat") == nil)
+    #expect(island.tool("solve") == nil)
     #expect(!panel.isKeyWindow && !panel.canBecomeKey)
     #expect(panel.isHiddenFromScreenSharing)
     #expect(panel.frame.maxY == initialFrame.maxY)
@@ -430,23 +431,25 @@ func islandOpensUnderTheRealPointer() throws {
     #expect(island.palette?.placement == .window)
     try snapshot(island, "island-workspace")
     let note = try #require(tile("note"))
-    note.performClick(nil)
+    // Dispatch the button action directly. performClick spins an AppKit event loop that
+    // can stop the Swift Testing run loop after this test has already returned.
+    #expect(note.sendAction(note.action, to: note.target))
     #expect(opened == ["note"])
     #expect(island.palette == nil)
     #expect(island.currentToolID == "note")
     #expect(panel.frame == initialFrame)
-    island.showPalette(.island)
-    let usage = try #require(descendants(of: content, as: NSButton.self).first { $0.identifier?.rawValue == "usage" })
-    usage.performClick(nil)
+    island.showPalette(.window)
+    let windowUsage = try #require(descendants(of: content, as: NSButton.self).first { $0.identifier?.rawValue == "usage" })
+    #expect(windowUsage.sendAction(windowUsage.action, to: windowUsage.target))
     #expect(opened == ["note", "usage"])
     #expect(island.palette == nil && island.currentToolID == "note")
     island.showPalette(.island)
     pressEscape(in: panel)
     #expect(island.palette == nil && island.isExpanded)
     island.showPalette(.island)
-    let chat = try #require(descendants(of: content, as: NSButton.self).first { $0.identifier?.rawValue == "chat" })
-    chat.performClick(nil)
-    #expect(island.palette == nil && island.currentToolID == "chat")
+    let workbench = try #require(descendants(of: content, as: NSButton.self).first { $0.identifier?.rawValue == "solve" })
+    #expect(workbench.sendAction(workbench.action, to: workbench.target))
+    #expect(island.palette == nil && island.currentToolID == "solve")
     #expect(island.textView?.string == text)
     #expect(!panel.isKeyWindow && !panel.canBecomeKey)
 
@@ -478,7 +481,7 @@ func islandOpensUnderTheRealPointer() throws {
     island.showTool("solve")
     let menu = app.commandMenu(for: island)
     #expect(menu.items.filter { !$0.isSeparatorItem }.count <= 8)
-    #expect(menu.item(withTitle: Strings.toolActions)?.submenu?.items.map(\.keyEquivalent) == ["1", "o", "v", "k"])
+    #expect(menu.item(withTitle: Strings.toolActions)?.submenu?.items.map(\.keyEquivalent) == ["1", "2", "o", "v", "k"])
     #expect(menu.item(withTitle: Strings.islandOptions)?.submenu?.item(withTitle: Strings.hideFromSharing)?.representedObject as? IslandController === island)
     #expect(menu.item(withTitle: Strings.aiSettings)?.keyEquivalent == ",")
     #expect(menu.item(withTitle: PluginStoreTool.manifest.localizedName)?.keyEquivalent == "p")
@@ -498,4 +501,76 @@ func islandOpensUnderTheRealPointer() throws {
     let windows = try #require(noteMenu.item(withTitle: Strings.workspace)?.submenu)
     #expect(windows.items.map { $0.identifier?.rawValue } == registry.available.map { $0.manifest.id })
     #expect(windows.item(withTitle: SolveTool.manifest.localizedName)?.keyEquivalentModifierMask == [.command, .control])
+}
+
+@MainActor
+@Test func modelChoicesStayInsideTheIslandAndDismissWithIt() throws {
+    _ = NSApplication.shared
+    let registry = ToolRegistry()
+    try registry.register(SolveTool.self)
+    let service = AIService()
+    service.addAPIProviders(secrets: InMemorySecretStore())
+    let island = IslandController(geometry: notched, registry: registry, ai: service)
+    let panel = island.pane.window
+    panel.alphaValue = 0
+    panel.ignoresMouseEvents = true
+    island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    island.show()
+    defer { island.setExpanded(false, animated: false); panel.orderOut(nil) }
+    island.setExpanded(true, animated: false)
+    let tool = try #require(island.currentTool as? SolveTool)
+    let button = tool.modelControl
+    let host = try #require(button.choiceHost)
+    let initial = panel.frame
+    #expect(button.sendAction(button.action, to: button.target))
+    panel.displayIfNeeded()
+    let sheet = try #require(host.panel)
+    #expect(sheet.window === panel && sheet.frame == host.bounds && sheet.frame.width > 0)
+    #expect(sheet.current.items.count == OpenAIProvider.suggestedModels.count)
+    #expect(panel.frame.height > initial.height)
+    let choice = sheet.current.items[1]
+    if ProcessInfo.processInfo.environment["OFFAIR_MENU_TEST"] != nil {
+        // Exercise the SwiftUI button inside the actual nonactivating panel.
+        island.pointerLocation = { NSPoint(x: panel.frame.midX, y: panel.frame.midY) }
+        handleEvents(for: 0.15)
+        click(panel, at: sheet.convert(NSPoint(x: sheet.bounds.midX, y: sheet.bounds.maxY - 61), to: nil))
+        handleEvents(for: 0.15)
+        island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    } else {
+        sheet.choose(choice)
+    }
+    #expect(panel.frame == initial)
+    #expect(button.selectedItem === choice.representedObject as? NSMenuItem)
+    #expect(host.panel == nil && !island.isPinned && !panel.isKeyWindow)
+    tool.modeControl.openChoices()
+    island.dismiss()
+    #expect(host.panel == nil && island.isExpanded)
+    button.openChoices()
+    settle(0.95)
+    #expect(!island.isExpanded && host.panel == nil)
+}
+
+@MainActor
+@Test func commandTilesUseTheCurrentWindowAndRespectDisabledChoices() throws {
+    _ = NSApplication.shared
+    let pane = PaneController(tool: NoteTool.self, frame: NSRect(x: 300, y: 200, width: 480, height: 360))
+    let window = pane.pane.window
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.orderFrontRegardless()
+    defer { window.orderOut(nil) }
+    let app = AppDelegate(show: nil, registry: BuiltInTools.registry, ai: AIService())
+    let root = try #require(window.contentView as? ChoiceHost)
+    let commands = app.commandMenu(for: pane)
+    root.present(commands)
+    let sheet = try #require(root.panel)
+    sheet.choose(try #require(commands.item(withTitle: Strings.windowOptions)))
+    let pin = try #require(sheet.current.item(withTitle: Strings.keepOnTop))
+    #expect(pin.state == .off)
+    pin.isEnabled = false
+    sheet.choose(pin)
+    #expect(root.panel === sheet && !pane.isPinned)
+    pin.isEnabled = true
+    sheet.choose(pin)
+    #expect(root.panel == nil && pane.isPinned)
 }

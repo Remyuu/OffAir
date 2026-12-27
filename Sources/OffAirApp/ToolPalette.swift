@@ -22,7 +22,7 @@ final class ToolPalette: NSView {
     var placement: ToolPlacement { mode.selectedSegment == 1 ? .window : .island }
     var onModeChange: ((ToolPlacement) -> Void)?
     var onChoose: ((String, ToolPlacement) -> Void)?
-    var onStore: (() -> Void)?
+    var onStore: ((ToolPlacement) -> Void)?
 
     private final class FlippedView: NSView { override var isFlipped: Bool { true } }
     override var isFlipped: Bool { true }
@@ -56,8 +56,7 @@ final class ToolPalette: NSView {
         mode.selectedSegment = placement == .island ? 0 : 1
         mode.setEnabled(canOpenWorkspace, forSegment: 1)
         store.isHidden = onStore == nil
-        // Usage and the store always go to the main window.
-        usage.isHidden = !canOpenWorkspace || !tools.contains { $0.id == UsageTool.manifest.id }
+        usage.isHidden = !tools.contains { $0.id == UsageTool.manifest.id }
         let choices = tools.filter { $0.id != UsageTool.manifest.id && (placement == .window || $0.surface == .hidden) }
         tiles.forEach { $0.removeFromSuperview() }
         tiles = choices.map { tool in
@@ -105,7 +104,7 @@ final class ToolPalette: NSView {
 
     @objc private func choosePlacement() { onModeChange?(placement) }
     @objc private func openUtility(_ sender: NSButton) {
-        if sender === usage { onChoose?(UsageTool.manifest.id, .window) } else { onStore?() }
+        if sender === usage { onChoose?(UsageTool.manifest.id, placement) } else { onStore?(placement) }
     }
     @objc private func choose(_ sender: ToolTile) {
         if let id = sender.identifier?.rawValue { onChoose?(id, placement) }

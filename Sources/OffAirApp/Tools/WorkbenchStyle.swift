@@ -12,7 +12,6 @@ enum WorkbenchStyle {
         switch id {
         case "note": return .systemYellow
         case "web": return .systemCyan
-        case "chat": return .systemMint
         case "solve": return accent
         case "translate": return .systemPink
         case "interview": return .systemPurple
@@ -103,7 +102,73 @@ final class WorkbenchButton: NSButton {
     }
 }
 
-final class TaskMenu: NSPopUpButton {
+/// A normal button presents the choices in the current tool's host.
+final class TaskMenu: NSButton {
+    var heading = Strings.tr("Task", "任务类型", "タスク") { didSet { setAccessibilityLabel(heading) } }
+    var onChange: (() -> Void)?
+    private(set) var itemArray: [NSMenuItem] = []
+    private(set) var indexOfSelectedItem = -1
+    var selectedItem: NSMenuItem? { itemArray.indices.contains(indexOfSelectedItem) ? itemArray[indexOfSelectedItem] : nil }
+    var titleOfSelectedItem: String? { selectedItem?.title }
+    var lastItem: NSMenuItem? { itemArray.last }
+    var itemTitles: [String] { itemArray.map(\.title) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        title = ""
+        target = self
+        action = #selector(openChoices)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func removeAllItems() {
+        itemArray.removeAll()
+        indexOfSelectedItem = -1
+        invalidateIntrinsicContentSize()
+    }
+
+    func addItems(withTitles titles: [String]) { titles.forEach { addItem(withTitle: $0) } }
+    func addItem(withTitle title: String) {
+        itemArray.append(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
+        if indexOfSelectedItem < 0 { selectItem(at: 0) }
+        invalidateIntrinsicContentSize()
+    }
+
+    func indexOfItem(withRepresentedObject value: String) -> Int {
+        itemArray.firstIndex { $0.representedObject as? String == value } ?? -1
+    }
+
+    func selectItem(at index: Int) {
+        guard itemArray.indices.contains(index) else { return }
+        indexOfSelectedItem = index
+        setAccessibilityValue(itemArray[index].title)
+        needsDisplay = true
+    }
+
+    @objc func openChoices() {
+        guard isEnabled else { return }
+        let choices = NSMenu(title: heading)
+        for (index, option) in itemArray.enumerated() {
+            let item = NSMenuItem(title: option.title.components(separatedBy: "  ·  ")[0],
+                                  action: #selector(choose(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = option
+            item.state = index == indexOfSelectedItem ? .on : .off
+            item.isEnabled = option.isEnabled
+            item.toolTip = option.toolTip ?? option.title
+            choices.addItem(item)
+        }
+        choiceHost?.present(choices, layout: .options)
+    }
+
+    @objc private func choose(_ sender: NSMenuItem) {
+        guard isEnabled, let option = sender.representedObject as? NSMenuItem, option.isEnabled,
+              let index = itemArray.firstIndex(of: option) else { return }
+        selectItem(at: index)
+        onChange?()
+    }
+
     override var intrinsicContentSize: NSSize {
         let w = itemTitles.map { ($0 as NSString).size(withAttributes: [.font: labelFont]).width }.max() ?? 80
         return NSSize(width: ceil(w) + 38, height: controlSize == .small ? 23 : 30)
@@ -114,7 +179,9 @@ final class TaskMenu: NSPopUpButton {
         NSColor.white.withAlphaComponent(0.075).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
         let text = NSAttributedString(string: titleOfSelectedItem ?? "", attributes: [.font: labelFont, .foregroundColor: ink])
-        text.draw(at: NSPoint(x: 11, y: (bounds.height - text.size().height) / 2))
+        let box = NSRect(x: 11, y: (bounds.height - text.size().height) / 2,
+                         width: max(0, bounds.width - 34), height: ceil(text.size().height))
+        text.draw(with: box, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         if let icon = WorkbenchStyle.glyph("chevron.down", pointSize: 9, color: ink) {
             icon.draw(in: NSRect(x: bounds.maxX - 20, y: bounds.midY - icon.size.height / 2, width: icon.size.width, height: icon.size.height), from: .zero,
                       operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)

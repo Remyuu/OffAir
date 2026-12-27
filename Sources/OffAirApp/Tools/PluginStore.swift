@@ -33,8 +33,7 @@ final class PluginCatalog: ObservableObject {
     @Published private(set) var disabled: Set<String>
     @Published var notice = ""
     var changed: (() -> Void)?
-    var launch: ((String) -> Void)?
-    var launchTask: ((TaskPlugin) -> Void)?
+    var launch: ((Workspace.Destination, ToolPlacement) -> Void)?
     private static let base = ["note", "web"]
     static let suggestions: [TaskPlugin] = [
         TaskPlugin(id: "survey", title: Strings.tr("Survey review", "问卷整理", "アンケート整理"),
@@ -100,7 +99,7 @@ final class PluginCatalog: ObservableObject {
 @MainActor
 final class PluginStoreTool: OffAirTool {
     static let manifest = ToolManifest(id: "store", name: ["en": "Plugin Store", "zh-Hans": "插件商店", "ja": "プラグインストア"],
-                                       symbol: "puzzlepiece.extension", surface: .windowOnly,
+                                       symbol: "puzzlepiece.extension",
                                        window: .init(defaultSize: NSSize(width: 760, height: 666), minimumSize: NSSize(width: 620, height: 430)))
     private let context: ToolContext
     let catalog: PluginCatalog
@@ -111,7 +110,7 @@ final class PluginStoreTool: OffAirTool {
     }
 
     func makeView() -> NSView {
-        let view = NSHostingView(rootView: StoreView(catalog: catalog) { [weak self] in
+        let view = NSHostingView(rootView: StoreView(catalog: catalog, placement: context.surface.placement) { [weak self] in
             let panel = NSOpenPanel()
             panel.allowedContentTypes = [.json]
             panel.allowsMultipleSelection = false
@@ -127,6 +126,8 @@ final class PluginStoreTool: OffAirTool {
 @MainActor
 private struct StoreView: View {
     @ObservedObject var catalog: PluginCatalog
+    let placement: ToolPlacement
+    private var inIsland: Bool { placement == .island }
     let chooseFile: () -> Void
     @State private var filter = 0
     @State private var managing = false
@@ -139,9 +140,8 @@ private struct StoreView: View {
         switch id {
         case "translate": return tr("Translate microphone or Mac audio.", "逐句翻译麦克风或系统声音", "マイクや Mac の音声を翻訳")
         case "interview": return tr("Draft answers based on your experience.", "结合岗位和经历生成回答", "質問と経歴から回答案を作成")
-        case "solve": return tr("Capture an area or process files in batches.", "选区截图、批量答题与翻译", "範囲選択とファイルの一括処理")
+        case "solve": return tr("Capture a screen or area, or process files in batches.", "全屏或框选答题、批量处理与翻译", "全画面・範囲選択とファイルの一括処理")
         case "usage": return tr("Track tokens, cache hits and cost estimates.", "查看每日用量、缓存命中率和预估费用", "トークン、キャッシュと推定費用の推移")
-        case "chat": return tr("Ask follow-up questions in the island.", "在灵动岛中连续提问", "ノッチ内で会話を続ける")
         case "web": return tr("Browse reference pages while sharing.", "共享时查阅网页和资料", "画面共有中に資料を閲覧")
         case "note": return tr("Keep text and images handy.", "随手记录文字和图片", "メモと画像をすぐに参照")
         default: return ""
@@ -160,7 +160,7 @@ private struct StoreView: View {
         }
         let choices = catalog.tasks + PluginCatalog.suggestions.filter { task in !catalog.tasks.contains { $0.id == task.id } }
         let tasks = choices.filter { task in matches(task.title + task.description, installed: catalog.tasks.contains(task)) }
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: inIsland ? 7 : 14) {
             header
             if !catalog.notice.isEmpty {
                 HStack {
@@ -175,7 +175,7 @@ private struct StoreView: View {
                     if !tools.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             heading(tr("Built-in Tools", "内置工具", "内蔵ツール"), tools.count)
-                            LazyVGrid(columns: columns, spacing: 10) {
+                            LazyVGrid(columns: inIsland ? [GridItem(.flexible())] : columns, spacing: inIsland ? 5 : 10) {
                                 ForEach(tools.filter { $0.surface == .hidden }, id: \.id) { tool in
                                     toolCard(tool)
                                 }
@@ -188,7 +188,7 @@ private struct StoreView: View {
                     if !tasks.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             heading(tr("AI Templates", "AI 模板", "AI テンプレート"), tasks.count)
-                            LazyVGrid(columns: columns, spacing: 10) {
+                            LazyVGrid(columns: inIsland ? [GridItem(.flexible())] : columns, spacing: inIsland ? 5 : 10) {
                                 ForEach(tasks) { task in taskCard(task) }
                             }
                         }
@@ -206,16 +206,18 @@ private struct StoreView: View {
                   systemImage: "info.circle")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 22).padding(.vertical, 16)
+        .padding(.horizontal, inIsland ? 14 : 22).padding(.vertical, inIsland ? 8 : 16)
         .background(Color(nsColor: WorkbenchStyle.background)).preferredColorScheme(.dark)
     }
 
     private var header: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: inIsland ? 6 : 16) {
             HStack(spacing: 12) {
                 Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 21)).foregroundStyle(accent)
-                Text(PluginStoreTool.manifest.localizedName).font(.system(size: 21, weight: .semibold))
-                Spacer()
+                if !inIsland {
+                    Text(PluginStoreTool.manifest.localizedName).font(.system(size: 21, weight: .semibold))
+                    Spacer()
+                }
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField(tr("Search tools and templates", "搜索工具和模板", "ツールやテンプレートを検索"), text: $query)
@@ -249,7 +251,7 @@ private struct StoreView: View {
                         .padding(.horizontal, 8).frame(height: 26).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("store.manage")
             }
-        }.padding(.bottom, 12).overlay(alignment: .bottom) { Divider() }
+        }.padding(.bottom, inIsland ? 5 : 12).overlay(alignment: .bottom) { Divider() }
     }
 
     private func heading(_ title: String, _ count: Int) -> some View {
@@ -263,7 +265,8 @@ private struct StoreView: View {
     private func toolCard(_ tool: ToolManifest) -> some View {
         let enabled = !catalog.disabled.contains(tool.id)
         return card(tool.localizedName, subtitle(tool.id), tool.symbol, Color(nsColor: WorkbenchStyle.toolTint(tool.id)),
-                    compact: tool.surface == .windowOnly, enabled: enabled && tool.isAvailable, action: { catalog.launch?(tool.id) }) {
+                    compact: inIsland || tool.surface == .windowOnly, enabled: enabled && tool.isAvailable,
+                    action: { catalog.launch?(.tool(tool.id), placement) }) {
             if !tool.isAvailable {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             } else if managing {
@@ -285,8 +288,8 @@ private struct StoreView: View {
     private func taskCard(_ task: TaskPlugin) -> some View {
         let installed = catalog.tasks.contains(task)
         let symbol = ["survey": "list.clipboard", "minutes": "text.badge.checkmark", "mail": "envelope"][task.id] ?? "sparkles"
-        return card(task.title, task.description, symbol, .purple, compact: false, enabled: installed,
-                    action: { catalog.launchTask?(task) }) {
+        return card(task.title, task.description, symbol, .purple, compact: inIsland, enabled: installed,
+                    action: { catalog.launch?(.template(task.id), placement) }) {
             if !installed {
                 actionButton(tr("Install", "安装", "追加")) { catalog.install(task) }
             } else if managing {
@@ -312,7 +315,7 @@ private struct StoreView: View {
             HStack(spacing: 9) {
                 Image(systemName: symbol).foregroundStyle(color).font(.system(size: 16, weight: .medium))
                     .frame(width: 32, height: 32).background(color.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
-                Text(name).font(.system(size: 13.5, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.94)
+                Text(name).font(.system(size: 13.5, weight: .semibold)).lineLimit(2).minimumScaleFactor(0.94).layoutPriority(1)
                 if compact { Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1).padding(.leading, 4) }
                 Spacer(minLength: 0)
                 if open {

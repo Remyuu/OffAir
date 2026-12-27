@@ -234,6 +234,39 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
 }
 
 @MainActor
+@Test func onlyAToolThatDeclaredItGetsAnAnswer() async throws {
+    let provider = ScriptedProvider(.answer(["Yes."], .complete))
+    let service = scratchService()
+    service.add(provider)
+
+    let undeclared = ToolAI(service: service, manifest: NoteTool.manifest)
+    #expect(!undeclared.isDeclared)
+    #expect(undeclared.destination?.service == nil)
+    await #expect(throws: AIError.notDeclared(tool: "note")) {
+        for try await _ in undeclared.respond(AIRequest(prompt: "Hello")) {}
+    }
+    #expect(provider.requests.isEmpty)
+
+    let declared = ToolAI(service: service, manifest: SolveTool.manifest)
+    #expect(declared.isDeclared)
+    #expect(declared.destination?.service == "Scripted Service")
+    #expect(await declared.status() == .ready)
+    var text = ""
+    for try await event in declared.respond(AIRequest(prompt: "Hello")) {
+        if case .text(let piece) = event { text += piece }
+    }
+    #expect(text == "Yes.")
+
+    // A host without services, and a context that was given none.
+    await #expect(throws: AIError.noProvider) {
+        for try await _ in ToolAI(service: nil, manifest: SolveTool.manifest).respond(AIRequest(prompt: "Hello")) {}
+    }
+    await #expect(throws: AIError.notDeclared(tool: "")) {
+        for try await _ in ToolAI.none.respond(AIRequest(prompt: "Hello")) {}
+    }
+}
+
+@MainActor
 @Test func solveReadsAPictureAndAnswersQuickly() async throws {
     let provider = ScriptedProvider(.answer(["The answer is 4."], .complete))
     let camera = FakeCameraSource()
@@ -294,7 +327,7 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
 
     // Explain mode, with something added for the model.
     solve.modeControl.selectItem(at: 1)
-    try press(solve.modeControl)
+    solve.modeControl.onChange?()
     solve.noteField.stringValue = "Only the final number"
     provider.play(.answer(["Step 1: add.", "\nAnswer: 4"], .complete))
     try press(solve.solveButton)
@@ -414,21 +447,21 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
     // A service that declines has not answered, whatever it wrote before it declined.
     try press(solve.solveButton)
     await wait { !solve.isAnswering }
-    #expect(solve.transcript.string == Strings.chatRefused + "\n")
+    #expect(solve.transcript.string == Strings.aiRefused + "\n")
     #expect(solve.image == picture)
 
     // A failure says what went wrong and keeps the picture for another try.
     provider.play(.failure(.missingKey(provider: "scripted")))
     try press(solve.solveButton)
     await wait { !solve.isAnswering }
-    #expect(solve.transcript.string.hasSuffix(Strings.chatNoKey + "\n"))
+    #expect(solve.transcript.string.hasSuffix(Strings.aiNoKey + "\n"))
     #expect(solve.image == picture)
 
     // An answer that hit the length limit is kept, and marked.
     provider.play(.answer(["Once upon"], .lengthLimit))
     try press(solve.solveButton)
     await wait { !solve.isAnswering }
-    #expect(solve.transcript.string == "Once upon\n" + Strings.chatCutOff + "\n")
+    #expect(solve.transcript.string == "Once upon\n" + Strings.aiCutOff + "\n")
     #expect(solve.image == picture)
 
     // Stopping keeps what had arrived.
@@ -750,6 +783,11 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
 
 @MainActor
 private final class TestRegion: ScreenRegionSource {
+    var displays = 0
+    func captureDisplay(_ completion: @escaping (Result<CGImage, RegionError>) -> Void) {
+        displays += 1
+        self.completion = completion
+    }
     var completion: ((Result<CGImage, RegionError>) -> Void)?
     func select(_ completion: @escaping (Result<CGImage, RegionError>) -> Void) { self.completion = completion }
     func cancel() { completion?(.failure(.cancelled)); completion = nil }
@@ -791,7 +829,7 @@ private final class TestRegion: ScreenRegionSource {
     #expect(service.usage?.report(days: 1).total.requests == 1)
     tool.clearQuestion()
     tool.modeControl.selectItem(at: 2)
-    try press(tool.modeControl)
+    tool.modeControl.onChange?()
     tool.load([.text("First line.\nSecond line.")])
     await wait { !tool.isImporting }
     #expect(tool.batch.items.count == 1)
@@ -869,7 +907,7 @@ private final class ScriptedSpeech: LiveSpeechSource {
 }
 
 @MainActor
-@Test func catalogInstallsTemplatesPersistsAndRefreshesIsland() throws {
+@Test func catalogInstallsTemplatesPersistsAndRefreshesIsland() async throws {
     let suite = "offair-catalog-tests-" + UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -919,7 +957,11 @@ private final class ScriptedSpeech: LiveSpeechSource {
         ledger.record(provider: "test", model: "demo", at: date,
                       finish: AIFinish(reason: .complete, inputTokens: 100 + (31 - i) * 480, outputTokens: 50 + (i * 11 % 8) * 760, cacheReadTokens: 8100, cacheWriteTokens: 0))
     }
-    let meter = PaneController(manifest: UsageTool.manifest, frame: NSRect(origin: NSPoint(x: 220, y: 160), size: UsageTool.manifest.window.defaultSize), ai: service) { _ in UsageTool(ledger: ledger) }
+    let reader = MacUsageReader()
+    reader.load = { sampleUsage() }
+    let meter = PaneController(manifest: UsageTool.manifest, frame: NSRect(origin: NSPoint(x: 220, y: 160), size: UsageTool.manifest.window.defaultSize), ai: service) { _ in UsageTool(ledger: ledger, reader: reader) }
+    meter.activateTool()
+    await wait { reader.snapshot != nil }
     prepare(meter)
     defer { meter.pane.window.orderOut(nil) }
     #expect(meter.pane.window.isHiddenFromScreenSharing)
@@ -939,8 +981,7 @@ private final class ScriptedSpeech: LiveSpeechSource {
     ai.add(ScriptedProvider(.answer(["OK"], .complete)))
     let workspace = Workspace(catalog: catalog, ai: ai, frame: NSRect(origin: NSPoint(x: 180, y: 140), size: Workspace.defaultSize))
     catalog.changed = { [weak workspace] in workspace?.refresh() }
-    catalog.launch = { [weak workspace] in workspace?.show(.tool($0)) }
-    catalog.launchTask = { [weak workspace] in workspace?.show(.template($0.id)) }
+    catalog.launch = { [weak workspace] page, _ in workspace?.show(page) }
     let host = workspace.pane
     // Launching Web from the island installs its toolbar before the first window is ordered in.
     #expect(workspace.show(.tool("web")))
@@ -954,7 +995,7 @@ private final class ScriptedSpeech: LiveSpeechSource {
     let store = host.tool
     let frame = original.frame
     try snapshot(original.contentView?.superview, "workspace-store")
-    catalog.launch?("note")
+    catalog.launch?(.tool("note"), .window)
     host.setText("Meet at 10")
     let note = try #require(host.textView)
     #expect(workspace.show(.usage))
@@ -988,7 +1029,7 @@ private final class ScriptedSpeech: LiveSpeechSource {
     try snapshot(original.contentView?.superview, "workspace-workbench")
     let plugin = try #require(PluginCatalog.suggestions.first)
     catalog.install(plugin)
-    catalog.launchTask?(plugin)
+    catalog.launch?(.template(plugin.id), .window)
     let template = try #require(host.tool as? SolveTool)
     #expect(template !== workbench && template.modeControl.titleOfSelectedItem == plugin.title)
     #expect(workspace.show(.tool("solve")))
@@ -1013,4 +1054,179 @@ private final class ScriptedSpeech: LiveSpeechSource {
     #expect(host.pane.window.isHiddenFromScreenSharing)
     #expect(workspace.show(.tool("note")))
     #expect(host.textView === note && note.string == "Meet at 10")
+}
+
+@MainActor
+@Test func solveDeleteWhileStreamingKeepsTheOtherJobs() async throws {
+    let provider = ScriptedProvider(.answer(["Final"], .complete))
+    provider.enqueue([.answer(["First"], .complete), .hanging(["Partial"])])
+    let (pane, tool) = try makeSolve(provider, FakeCameraSource())
+    defer { pane.pane.window.orderOut(nil) }
+    tool.load([.text("One?\nTwo?\nWrong?\nFour?")])
+    await wait { !tool.isImporting }
+    tool.solve()
+    await wait { tool.transcript.string == "Partial" }
+    #expect(tool.removeButton.isEnabled)
+    tool.table.selectRowIndexes(IndexSet([0, 2]), byExtendingSelection: false)
+    let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                              windowNumber: pane.pane.window.windowNumber, context: nil,
+                                              characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}",
+                                              isARepeat: false, keyCode: 51))
+    tool.table.keyDown(with: event)
+    #expect(tool.batch.items.map(\.input.title) == ["Two?", "Four?"])
+    #expect(tool.batch.items.first?.answer == "Partial")
+    #expect(tool.isAnswering)
+    tool.select(0)
+    try press(tool.removeButton)
+    await wait { !tool.isAnswering }
+    #expect(provider.requests.count == 3)
+    #expect(provider.requests.last?.messages.first?.text.contains("Four?") == true)
+    #expect(tool.batch.answerKey == "1. Final")
+    #expect(tool.transcript.string == "Final\n")
+    try press(tool.removeButton)
+    #expect(tool.selectedIndex == nil && tool.batch.items.isEmpty)
+}
+
+/// Hold the first stream open so a new screenshot and a model switch can arrive in flight.
+private final class CaptureTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var sent: [String] = []
+    private var first: AsyncThrowingStream<Data, Error>.Continuation?
+    var models: [String] { lock.withLock { sent } }
+    private let final = Data("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n".utf8)
+
+    func send(_ request: URLRequest) async throws -> HTTPReply {
+        let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+        let stream = AsyncThrowingStream<Data, Error> { continuation in
+            let hold = lock.withLock {
+                sent.append(json?["model"] as? String ?? "")
+                if sent.count == 1 { first = continuation; return true }
+                return false
+            }
+            continuation.yield(Data("data: {\"type\":\"response.output_text.delta\",\"delta\":\"4\"}\n\n".utf8))
+            if !hold { continuation.yield(final); continuation.finish() }
+        }
+        return HTTPReply(status: 200, body: stream)
+    }
+
+    func finish() {
+        let pending = lock.withLock { first }
+        pending?.yield(final)
+        pending?.finish()
+    }
+}
+
+@MainActor
+@Test func solveGlobalCaptureAndLiveModelChoice() async throws {
+    _ = NSApplication.shared
+    let service = scratchService()
+    let transport = CaptureTransport()
+    service.addAPIProviders(secrets: InMemorySecretStore([OpenAIProvider.keyAccount: "sk-test"]), transport: transport)
+    service.usage = UsageLedger()
+    let registry = ToolRegistry()
+    for type in BuiltInTools.registry.tools { try registry.register(type) }
+    let app = AppDelegate(show: nil, registry: registry, ai: service)
+    let island = app.openIsland()
+    island.pane.window.alphaValue = 0
+    island.pane.window.ignoresMouseEvents = true
+    island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    let screen = TestRegion()
+    island.makeScreenSource = { screen }
+    island.usageReader.load = { sampleUsage() }
+    defer { island.setExpanded(false, animated: false); island.pane.window.orderOut(nil) }
+    let img = try #require(testQuestionImage().preview?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    let shortcuts = CaptureShortcuts { app.capture($0) }
+    #expect(!island.isExpanded)
+    shortcuts.handle(.region, pressed: true)
+    shortcuts.handle(.region, pressed: false)
+    #expect(island.isExpanded && app.panes.isEmpty)
+    let solve = try #require(island.currentTool as? SolveTool)
+    screen.completion?(.failure(.cancelled))
+    settle(0.4)
+    try snapshot(island.pane.window.contentView, "capture-ready")
+    #expect(solve.modelControl.itemArray.compactMap { $0.representedObject as? String } == OpenAIProvider.suggestedModels)
+    solve.captureRegion()
+    screen.completion?(.success(img))
+    #expect(transport.models.isEmpty)
+    #expect(solve.batch.items.count == 1)
+    island.setExpanded(false, animated: false)
+    shortcuts.handle(.display, pressed: true)
+    screen.completion?(.success(img))
+    shortcuts.handle(.display, pressed: true)
+    shortcuts.handle(.display, pressed: false)
+    #expect(screen.displays == 1)
+    await wait { solve.transcript.string == "4" }
+    #expect(solve.modelControl.isEnabled)
+    #expect(solve.isAnswering)
+    #expect(solve.autoButton.state == .off)
+    try press(solve.displayButton)
+    screen.completion?(.success(img))
+    let other = "gpt-6-luna"
+    solve.modelControl.selectItem(at: solve.modelControl.indexOfItem(withRepresentedObject: other))
+    solve.modelControl.onChange?()
+    #expect(solve.answerLabel.stringValue.contains("GPT-6.3 Astra"))
+    try press(solve.displayButton)
+    screen.completion?(.success(img))
+    #expect(solve.answerLabel.stringValue.contains("GPT-6 Luna"))
+    #expect(transport.models.count == 1)
+    transport.finish()
+    await wait { !solve.isAnswering }
+    #expect(transport.models == [OpenAIProvider.defaultModel, OpenAIProvider.defaultModel, other])
+    #expect(service.current?.model == OpenAIProvider.defaultModel)
+    #expect(service.usage?.rows.count == 2)
+    #expect(solve.batch.items.map(\.state) == [.waiting, .complete, .complete, .complete])
+    #expect(solve.queueMenu().numberOfItems == 4)
+    settle(0.3)
+    try snapshot(island.pane.window.contentView, "capture-answered")
+    island.setSize(.small)
+    settle(0.15)
+    try snapshot(island.pane.window.contentView, "capture-small")
+    island.setSize(.medium)
+    let entry = try #require(solve.queueMenu().items.first)
+    #expect(NSApp.sendAction(try #require(entry.action), to: entry.target, from: entry))
+    #expect(solve.selectedIndex == 0)
+    try press(solve.removeButton)
+    #expect(solve.batch.items.count == 3)
+    #expect(solve.batch.items.allSatisfy { $0.state == .complete })
+    solve.captureDisplay()
+    let late = screen.completion
+    solve.clearQuestion()
+    late?(.success(img))
+    #expect(solve.batch.items.isEmpty && transport.models.count == 3)
+    solve.captureDisplay()
+    screen.completion?(.failure(.permission))
+    #expect(solve.feedback.stringValue == Strings.taskPermission)
+    #expect(solve.displayButton.isEnabled)
+
+    island.showPalette(.island)
+    let usage = try #require(island.palette?.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "usage" })
+    try press(usage)
+    #expect(island.palette == nil && island.currentToolID == "usage")
+    #expect((island.currentTool as? UsageTool)?.compact == true)
+    #expect(app.panes.isEmpty && !island.pane.window.isKeyWindow)
+    await wait { island.usageReader.snapshot != nil }
+    #expect(island.usageReader.snapshot?.rows.count == 30)
+    settle(0.3)
+    try snapshot(island.pane.window.contentView, "usage-island")
+    #expect(island.currentTool is UsageTool)
+    island.usageReader.showOffAir = true
+    settle(0.2)
+    try snapshot(island.pane.window.contentView, "offair-usage-island")
+    island.goBack()
+    #expect(island.currentTool === solve)
+    island.showPalette(.island)
+    let storeButton = try #require(island.palette?.subviews.compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "store" })
+    try press(storeButton)
+    settle(0.3)
+    try snapshot(island.pane.window.contentView, "store-island")
+    let store = try #require(island.currentTool as? PluginStoreTool)
+    store.catalog.launch?(.tool("solve"), .island)
+    #expect(island.currentTool === solve)
+    app.showAISettings()
+    settle(0.2)
+    try snapshot(island.pane.window.contentView, "settings-island")
+    #expect(island.currentTool is SettingsTool)
+    island.goBack()
+    #expect(island.currentTool === solve && app.panes.isEmpty)
+    #expect(island.pane.window.isHiddenFromScreenSharing)
 }

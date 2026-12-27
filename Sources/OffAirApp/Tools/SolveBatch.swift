@@ -50,11 +50,13 @@ struct SolveItem: Sendable {
         var needsReview: Bool { self == .failed || self == .truncated || self == .refused }
     }
 
+    let id = UUID()
     let input: Input
     var state = State.waiting
     var answer = ""
     var notice = ""
     var taskName = ""
+    var model: String?
 
     mutating func start() {
         state = .answering
@@ -73,10 +75,10 @@ struct SolveItem: Sendable {
         case .refused:
             answer = ""
             state = .refused
-            notice = Strings.chatRefused
+            notice = Strings.aiRefused
         case .lengthLimit:
             state = .truncated
-            notice = Strings.chatCutOff
+            notice = Strings.aiCutOff
         }
     }
 
@@ -87,7 +89,7 @@ struct SolveItem: Sendable {
     }
 }
 
-/// The plan is fixed at the start of a run. A failure cannot send the same request again in a loop.
+/// Pending and failed rows are only scheduled by an explicit run or a new import.
 struct SolveBatch {
     var items: [SolveItem] = []
 

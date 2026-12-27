@@ -1,6 +1,6 @@
 # Tools
 
-The island and the windows show *tools*. The app bundles notes, web pages, AI chat, AI Workbench, live translation, interview assistance and token usage. A tool is a Swift class that conforms to `OffAirTool`, from the `OffAirKit` library in this package.
+The island and the windows show *tools*. The app bundles notes, web pages, AI Workbench, live translation, interview assistance and token usage. A tool is a Swift class that conforms to `OffAirTool`, from the `OffAirKit` library in this package.
 
 This interface is new. It will change before 1.0, and the parts a tool will need for the screen and for the system's sound are not in it yet.
 
@@ -94,7 +94,7 @@ A manifest selects the layout independently of its capabilities. Use `.windowOnl
 - `context.surface.present(_:completion:)` shows an open or save panel, hidden from screen sharing. In a window it is a sheet; on the island it stands alone.
 - `context.ai` asks the model the user has set up, for a tool that declared `.aiAnswer` or `.aiTranslate`. The tool sends an `AIRequest` and reads the answer as it arrives. It does not know which service answers, and it never sees a key. [AI.md](AI.md) has an example and the details.
 
-A host can provide a ScreenRegionSource to tools declaring screenCapture. The application host uses a one-shot selection. A tool can request that the island stay open during an active operation by implementing keepsIslandOpen.
+A host can provide a ScreenRegionSource to tools declaring screenCapture. The application host supports one-shot selection and an explicit single-display capture. A tool can request that the island stay open during an active operation by implementing keepsIslandOpen.
 
 ## Optional parts
 

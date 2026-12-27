@@ -47,6 +47,15 @@ public struct ToolAI: Sendable {
     /// or the stream throws an `AIError`. Dropping the stream cancels the request.
     @MainActor
     public func respond(_ request: AIRequest) -> AsyncThrowingStream<AIEvent, Error> {
+        respond(request, openAIModel: nil)
+    }
+
+    @MainActor
+    package var supportsModelSelection: Bool { isDeclared && service?.current is OpenAIProvider }
+
+    /// The bundled workbench can submit a user-selected GPT without changing shared settings.
+    @MainActor
+    package func respond(_ request: AIRequest, openAIModel: String?) -> AsyncThrowingStream<AIEvent, Error> {
         guard isDeclared else {
             let tool = toolID
             return AsyncThrowingStream { $0.finish(throwing: AIError.notDeclared(tool: tool)) }
@@ -54,7 +63,7 @@ public struct ToolAI: Sendable {
         guard let service else {
             return AsyncThrowingStream { $0.finish(throwing: AIError.noProvider) }
         }
-        return service.respond(request)
+        return service.respond(request, openAIModel: openAIModel)
     }
 
     /// Opens the place where the user enters keys and chooses a service.

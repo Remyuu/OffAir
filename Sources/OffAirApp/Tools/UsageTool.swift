@@ -5,15 +5,27 @@ import OffAirKit
 final class UsageTool: OffAirTool {
     static let manifest = ToolManifest(
         id: "usage", name: ["en": "Token Usage", "zh-Hans": "Token 用量", "ja": "トークン使用量"],
-        symbol: "chart.bar.fill", surface: .windowOnly,
+        symbol: "chart.bar.fill",
         window: .init(defaultSize: NSSize(width: 450, height: 620), minimumSize: NSSize(width: 392, height: 550)))
 
     let ledger: UsageLedger
-    init(context: ToolContext) { ledger = .shared }
-    init(ledger: UsageLedger) { self.ledger = ledger }
+    let compact: Bool
+    let reader: MacUsageReader
+    convenience init(context: ToolContext) {
+        self.init(ledger: .shared, compact: context.surface.placement == .island)
+    }
+
+    init(ledger: UsageLedger, compact: Bool = false, reader: MacUsageReader? = nil) {
+        self.reader = reader ?? MacUsageReader()
+        self.ledger = ledger
+        self.compact = compact
+    }
+
+    func activate() { reader.start() }
+    func deactivate() { reader.stop() }
 
     func makeView() -> NSView {
-        let view = NSHostingView(rootView: UsageDashboard(ledger: ledger))
+        let view = NSHostingView(rootView: UsageDashboard(ledger: ledger, reader: reader, compact: compact))
         view.sizingOptions = []
         return view
     }
@@ -22,8 +34,12 @@ final class UsageTool: OffAirTool {
 @MainActor
 private struct UsageDashboard: View {
     @ObservedObject var ledger: UsageLedger
+    @ObservedObject var reader: MacUsageReader
+    @State private var app = ""
+    let compact: Bool
     @State private var period = 2
     @State private var metric = 0
+    @State private var hoverIndex: Int?
     @State private var settings = false
     @State private var key = ""
     @State private var values = ["", "", "", ""]
@@ -39,107 +55,251 @@ private struct UsageDashboard: View {
     }
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { time in
-            let report = ledger.report(days: ranges[period], now: time.date)
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    Label(UsageTool.manifest.localizedName, systemImage: "chart.bar.fill")
-                        .font(.system(size: 19, weight: .semibold))
-                    Spacer()
-                    Button { settings.toggle() } label: { Image(systemName: settings ? "chart.bar" : "gearshape").font(.title3) }
+        let report = reader.showOffAir ? nil : reader.snapshot?.report(days: ranges[period], app: app)
+        VStack(alignment: .leading, spacing: compact ? 9 : 16) {
+            HStack(spacing: 6) {
+                ForEach([false, true], id: \.self) { api in
+                    Button { reader.showOffAir = api } label: {
+                        Label(api ? "OffAir API" : tr("This Mac", "本机用量", "このMac"),
+                              systemImage: api ? "square.stack.3d.up" : "laptopcomputer")
+                            .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                            .foregroundStyle(reader.showOffAir == api ? Color.white : Color.secondary)
+                            .padding(.trailing, 7).frame(height: 26)
+                    }.buttonStyle(.plain).accessibilityAddTraits(reader.showOffAir == api ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+                if reader.showOffAir {
+                    Button { settings.toggle() } label: { Image(systemName: settings ? "chevron.left" : "gearshape") }
                         .buttonStyle(.plain).accessibilityLabel(tr("Model prices", "模型单价", "モデル単価"))
+                } else {
+                    UsageChoice(heading: tr("Application", "应用", "アプリ"),
+                                values: [""] + (reader.snapshot?.apps ?? []),
+                                label: { $0.isEmpty ? tr("All apps", "全部应用", "すべてのアプリ") : Self.appName($0) },
+                                selection: $app)
+                        .frame(width: compact ? 117 : 140, height: 23)
+                    Button { Task { await reader.refresh() } } label: { Image(systemName: "arrow.clockwise") }
+                        .buttonStyle(.plain).disabled(reader.loading)
+                        .accessibilityLabel(tr("Refresh","刷新","更新"))
                 }
-                if settings { rateForm } else {
-                    Picker("", selection: $period) {
-                        ForEach(0..<4, id: \.self) { i in
-                            Text([tr("Today","当天","今日"),tr("7 days","近 7 天","7 日間"),tr("30 days","近 30 天","30 日間"),tr("All","全部","すべて")][i]).tag(i)
-                        }
-                    }.pickerStyle(.segmented).labelsHidden()
-                    figures(report.total)
-                    trend(report.daily)
-                    Text(tr("OffAir requests only. Prices are estimates at your current rates.", "仅统计本机 OffAir 的请求。点齿轮设置每个模型的单价，费用按当前单价估算。", "この Mac の OffAir のみ。現在の設定単価による概算です。"))
-                        .foregroundStyle(.secondary).font(.caption).fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color(nsColor: WorkbenchStyle.background)).preferredColorScheme(.dark)
-        }
-    }
-
-    private func tile(_ name: String, _ value: String, _ footer: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(name).foregroundStyle(.secondary)
-            Text(value).font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-            Text(footer).font(.caption).foregroundStyle(.secondary)
-        }.lineLimit(1).minimumScaleFactor(0.65).padding(13)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 15))
-    }
-
-    private func figures(_ total: UsageLedger.Bucket) -> some View {
-        let known = total.metered > 0
-        let input = total.input.formatted(.number.notation(.compactName))
-        let output = total.output.formatted(.number.notation(.compactName))
-        let cost = total.cost.map { String(format: "$%.4f", $0) } ?? "—"
-        return VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                tile(tr("Estimated cost", "预估费用", "推定費用"), known ? cost : "—",
-                     tr("USD · per model","美元 · 按模型计价","USD · モデル別"))
-                tile(tr("Requests", "总请求数", "リクエスト"), total.requests.formatted(),
-                     "\(total.metered) " + tr("with usage","次返回用量","件の使用量を取得"))
-            }
-            HStack(spacing: 8) {
-                tile(tr("Total tokens", "消耗 Tokens", "合計トークン"), known ? total.total.formatted() : "—",
-                     known ? tr("In \(input) · Out \(output)", "输入 \(input) · 输出 \(output)", "入力 \(input) · 出力 \(output)") : tr("No data", "暂无数据", "データなし"))
-                tile(tr("Cache hit rate", "缓存命中率", "キャッシュヒット率"),
-                     total.hitRate.map { String(format: "%.1f%%", $0 * 100) } ?? "—",
-                     total.cacheReported == 0 ? "—" : tr("Read \(total.read) · Write \(total.write)", "命中 \(total.read) · 创建 \(total.write)", "読込 \(total.read) · 作成 \(total.write)"))
-            }
-        }
-    }
-
-    private func magnitude(_ row: UsageLedger.Bucket) -> Double? {
-        if metric == 1 { return Double(row.requests) }
-        if row.metered == 0 { return nil }
-        return metric == 0 ? Double(row.total) : row.cost
-    }
-
-    private func trend(_ rows: [UsageLedger.Bucket]) -> some View {
-        let high = rows.compactMap(magnitude).max() ?? 0
-        return VStack(spacing: 12) {
-            HStack {
-                Text(tr("Trend", "使用趋势", "推移")).font(.headline)
-                Spacer()
-                Picker("", selection: $metric) {
-                    Text("Tokens").tag(0)
-                    Text(tr("Requests","请求","件数")).tag(1)
-                    Text(tr("Cost","费用","費用")).tag(2)
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 215)
-            }
-            GeometryReader { proxy in
-                ZStack(alignment: .bottomLeading) {
-                    VStack { Divider(); Spacer(); Divider(); Spacer(); Divider() }
-                    if high > 0 {
-                        let step = proxy.size.width / CGFloat(max(1, rows.count))
-                        ForEach(rows.indices, id: \.self) { i in
-                            let value = magnitude(rows[i]) ?? 0
-                            let height = proxy.size.height * CGFloat(value / high)
-                            RoundedRectangle(cornerRadius: 4).fill(Color.cyan)
-                                .frame(width: min(24, step * 0.72), height: height)
-                                .offset(x: (CGFloat(i) + 0.5) * step - min(24, step * 0.72) / 2)
-                        }
-                    } else {
-                        Text(tr("No data for this period","当前时段暂无数据","この期間のデータなし"))
-                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.controlSize(.small)
+            if reader.showOffAir && settings {
+                ScrollView { VStack(alignment: .leading, spacing: 9) { rateForm }.padding(3) }
+            } else {
+                HStack {
+                    periodPicker
+                    Spacer(minLength: 0)
+                    if !reader.showOffAir, let total = report?.total, total.requests > 0 {
+                        Text(tr("Cache hit", "缓存命中", "ヒット率") + String(format: "  %.1f%%", total.hitRate * 100))
+                            .font(.caption).foregroundStyle(mint).lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }
+                if reader.showOffAir {
+                    TimelineView(.periodic(from: .now, by: 60)) { time in
+                        simple(ledger.report(days: ranges[period], now: time.date).total)
+                    }
+                } else if let data = reader.snapshot, let report {
+                    figures(report.total)
+                    Divider()
+                    trend(report.points)
+                    HStack {
+                        if reader.failure != nil {
+                            Text(tr("Refresh failed · last snapshot", "刷新失败，显示上次结果", "更新失敗・前回の結果")).foregroundStyle(.orange)
+                        } else if let latest = data.latest(for: app) {
+                            Text(tr("Latest record", "最近记录", "最終記録"))
+                            Text(latest, format: .dateTime.month().day().hour().minute())
+                        }
+                        Spacer()
+                        Text(tr("Refreshes every minute", "每分钟刷新", "毎分更新"))
+                    }.font(.caption).foregroundStyle(.secondary)
+                } else if let failure = reader.failure {
+                    let message = failure == .missing
+                        ? tr("No local usage database found. Sync your local usage records and refresh.",
+                             "未找到本机用量记录，请同步用量后刷新。",
+                             "このMacの使用量データがありません。同期してから更新してください。")
+                        : tr("Couldn’t read local usage records. Check access and refresh.",
+                             "无法读取本机用量记录，请检查访问权限后刷新。",
+                             "使用量データを読み込めません。アクセス権を確認して更新してください。")
+                    Text(message).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, compact ? 14 : 20).padding(.vertical, compact ? 8 : 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(LinearGradient(colors: [mint.opacity(0.075), .clear], startPoint: .topLeading, endPoint: .center))
+        .background(Color.black).preferredColorScheme(.dark)
+        .onChange(of: reader.snapshot?.apps) { apps in
+            if apps?.contains(app) != true { app = "" }
+        }
+    }
+
+    private static func appName(_ id: String) -> String {
+        ["agy": "Antigravity", "claude": "Claude Code", "codex": "Codex",
+         "opencode": "OpenCode", "gemini": "Gemini CLI"][id] ?? id
+    }
+
+    private func simple(_ total: UsageLedger.Bucket) -> some View {
+        func line(_ name: String, value: String) -> some View {
+            HStack {
+                Text(name).foregroundStyle(.secondary)
+                Spacer()
+                Text(value).font(.system(size: 15, weight: .medium, design: .rounded))
+            }
+        }
+        return VStack(alignment: .leading, spacing: 14) {
+            Text(tr("OffAir API calls only", "仅统计 OffAir 的 API 调用", "OffAir の API 呼び出しのみ"))
+                .font(.caption).foregroundStyle(.secondary)
+            line("Tokens", value: total.metered > 0 ? total.total.formatted() : "—")
+            line(tr("Requests","请求","件数"), value: total.requests.formatted())
+            line(tr("Input / Output","输入 / 输出","入力 / 出力"), value: "\(total.input.formatted()) / \(total.output.formatted())")
+            line(tr("Estimated cost","预估费用","推定費用"), value: total.requests > 0 ? total.cost.map { String(format: "$%.4f", $0) } ?? "—" : "—")
+            if total.metered < total.requests {
+                Text(tr("Some calls have no token counts.", "部分调用未返回用量。", "一部の呼び出しには使用量がありません。")).font(.caption)
+            }
+        }.monospacedDigit().frame(maxWidth: .infinity).padding(16).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private let mint = Color(red: 0.45, green: 0.91, blue: 0.76)
+    private let blue = Color(red: 0.53, green: 0.69, blue: 1)
+    private let amber = Color(red: 1, green: 0.72, blue: 0.42)
+    private let lilac = Color(red: 0.81, green: 0.64, blue: 1)
+
+    private var periodPicker: some View {
+        let periods = [tr("Today","当天","今日"), tr("7 days","近 7 天","7 日間"),
+                       tr("30 days","近 30 天","30 日間"), tr("All","全部","すべて")]
+        return HStack(spacing: 3) {
+            ForEach(periods.indices, id: \.self) { i in
+                Button { period = i } label: {
+                    Text(periods[i]).font(.system(size: compact ? 11 : 12, weight: .medium))
+                        .padding(.horizontal, 10).frame(height: compact ? 22 : 26)
+                        .foregroundStyle(period == i ? Color.black : .white.opacity(0.68))
+                        .background(period == i ? mint : Color.white.opacity(0.055), in: Capsule())
+                }.buttonStyle(.plain).accessibilityAddTraits(period == i ? .isSelected : [])
+            }
+        }
+    }
+
+    private func figures(_ total: MacUsage.Totals) -> some View {
+        let amounts = [total.input, total.output, total.read, total.write]
+        let colors = [blue, amber, mint, lilac]
+        let names = [tr("Input", "输入", "入力"), tr("Output", "输出", "出力"),
+                     tr("Cache read", "缓存读取", "キャッシュ読込"), tr("Cache write", "缓存写入", "キャッシュ作成")]
+        return VStack(alignment: .leading, spacing: compact ? 8 : 13) {
+            HStack(alignment: .center) {
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text(total.total.formatted()).font(.system(size: compact ? 33 : 40, weight: .semibold, design: .rounded))
+                    Text("Tokens").font(.callout.weight(.medium)).foregroundStyle(mint)
+                }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(tr("Estimated cost", "预估费用", "推定費用") + "  " + (total.requests > 0 ? String(format: "$%.2f", total.cost) : "—"))
+                    Text(tr("Requests", "请求", "リクエスト") + "  " + total.requests.formatted())
+                }.font(.callout).foregroundStyle(.secondary)
+            }
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    ForEach(amounts.indices, id: \.self) { i in
+                        colors[i].frame(width: g.size.width * CGFloat(amounts[i]) / CGFloat(max(1, total.total)))
+                    }
+                }
+            }.frame(height: compact ? 6 : 9).background(.white.opacity(0.08)).clipShape(Capsule())
+            HStack(spacing: 4) {
+                ForEach(amounts.indices, id: \.self) { i in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 4) {
+                            Circle().fill(colors[i]).frame(width: 6, height: 6)
+                            Text(names[i]).foregroundStyle(.secondary).font(.caption)
+                        }
+                        Text(amounts[i].formatted()).font(.system(size: compact ? 13 : 15, weight: .medium, design: .rounded))
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }.monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+    }
+
+    private func trend(_ points: [MacUsage.Point]) -> some View {
+        let names = ["Tokens", tr("Requests", "请求", "件数"), tr("Cost", "费用", "費用")]
+        let values = points.map { point in
+            switch metric {
+            case 1: return Double(point.values.requests)
+            case 2: return point.values.cost
+            default: return Double(point.values.total)
+            }
+        }
+        let color = [mint, blue, amber][metric]
+        return VStack(spacing: compact ? 5 : 12) {
+            HStack(spacing: 13) {
+                ForEach(names.indices, id: \.self) { i in
+                    Button { metric = i } label: {
+                        Text(names[i]).font(.system(size: compact ? 12 : 13, weight: .semibold))
+                            .foregroundStyle(metric == i ? color : Color.secondary)
+                    }.buttonStyle(.plain).accessibilityAddTraits(metric == i ? .isSelected : [])
+                }
+                Spacer(minLength: 2)
+                if let i = hoverIndex, points.indices.contains(i) {
+                    pointLabel(points[i].day)
+                    Text(amount(values[i])).foregroundStyle(color)
+                } else if let maximum = values.max(), maximum > 0 {
+                    Text(tr("Peak", "峰值", "ピーク") + "  " + amount(maximum)).foregroundStyle(.secondary)
+                }
+            }.font(.caption).lineLimit(1).minimumScaleFactor(0.75)
+            if let high = values.max(), high > 0 {
+                sparkline(values, high: high, color: color)
+            } else {
+                Text(tr("No data for this period","当前时段暂无数据","この期間のデータなし"))
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             HStack {
-                if let first = rows.first { Text(first.day, format: .dateTime.month().day()) }
+                if let first = points.first { pointLabel(first.day) }
                 Spacer()
-                if rows.count > 1, let last = rows.last { Text(last.day, format: .dateTime.month().day()) }
+                if points.count > 1, let last = points.last {
+                    pointLabel(ranges[period] == nil ? reader.snapshot?.now ?? last.day : last.day)
+                }
             }.font(.caption).foregroundStyle(.secondary)
-        }.padding(15).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        }.monospacedDigit().onChange(of: period) { _ in hoverIndex = nil }
+    }
+
+    private func amount(_ value: Double) -> String {
+        metric == 2 ? String(format: "$%.4f", value) : value.formatted(.number.precision(.fractionLength(0)))
+    }
+
+    private func sparkline(_ values: [Double], high: Double, color: Color) -> some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let height = proxy.size.height
+            let step = width / CGFloat(max(1, values.count - 1))
+            let dots = values.indices.map { i in
+                CGPoint(x: values.count == 1 ? width / 2 : step * CGFloat(i), y: height * (1 - values[i] / high))
+            }
+            let line = Path { path in path.addLines(dots) }
+            let index = min(hoverIndex ?? (dots.count - 1), dots.count - 1)
+            ZStack {
+                VStack { Divider(); Spacer(); Divider(); Spacer(); Divider() }
+                Path { path in
+                    path.addPath(line)
+                    path.addLine(to: CGPoint(x: width, y: height))
+                    path.addLine(to: CGPoint(x: 0, y: height))
+                    path.closeSubpath()
+                }.fill(LinearGradient(colors: [color.opacity(0.29), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    .opacity(dots.count > 1 ? 1 : 0)
+                line.stroke(color, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                if hoverIndex != nil {
+                    Rectangle().fill(color.opacity(0.4)).frame(width: 1).position(x: dots[index].x, y: height / 2)
+                }
+                Circle().fill(color).frame(width: 7, height: 7).position(dots[index])
+            }
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case let .active(point) = phase, step > 0 {
+                    hoverIndex = min(values.count - 1, max(0, Int((point.x / step).rounded())))
+                } else { hoverIndex = nil }
+            }
+        }.padding(4)
+    }
+
+    private func pointLabel(_ date: Date) -> Text {
+        period == 0 ? Text(date, format: .dateTime.hour().minute()) : Text(date, format: .dateTime.month().day())
     }
 
     @ViewBuilder private var rateForm: some View {
@@ -147,9 +307,8 @@ private struct UsageDashboard: View {
         if models.isEmpty {
             Text(tr("Models appear after their first request.","首次请求后，模型会显示在这里。","リクエスト後にモデルが表示されます。"))
         } else {
-            Picker("", selection: $key) {
-                ForEach(models, id: \.self) { Text($0).tag($0) }
-            }.labelsHidden().onAppear { load(models[0]) }.onChange(of: key) { load($0) }
+            UsageChoice(heading: Strings.modelLabel, values: models, label: { $0.components(separatedBy: " / ").last ?? $0 }, selection: $key)
+                .frame(height: 23).onAppear { load(models[0]) }.onChange(of: key) { load($0) }
             let labels = [tr("Input","普通输入","入力"), tr("Output","输出","出力"), tr("Cache read","缓存读取","キャッシュ読込"), tr("Cache write","缓存写入","キャッシュ作成")]
             ForEach(0..<4, id: \.self) { i in
                 HStack { Text(labels[i]).frame(width: 120, alignment: .leading); TextField("0.00", text: $values[i]) }
@@ -169,5 +328,34 @@ private struct UsageDashboard: View {
         feedback = ""
         if let rate = ledger.prices[key] { values = [rate.input, rate.output, rate.read, rate.write].map { String($0) } }
         else { values = ["", "", "", ""] }
+    }
+}
+
+private struct UsageChoice: NSViewRepresentable {
+    let heading: String
+    let values: [String]
+    let label: (String) -> String
+    @Binding var selection: String
+
+    func makeNSView(context: Context) -> TaskMenu {
+        let button = TaskMenu()
+        button.controlSize = .small
+        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return button
+    }
+
+    func updateNSView(_ button: TaskMenu, context: Context) {
+        button.heading = heading
+        button.setAccessibilityLabel(heading)
+        let titles = values.map(label)
+        if titles != button.itemTitles {
+            button.removeAllItems()
+            button.addItems(withTitles: titles)
+        }
+        button.selectItem(at: values.firstIndex(of: selection) ?? 0)
+        button.onChange = { [weak button] in
+            guard let index = button?.indexOfSelectedItem, values.indices.contains(index) else { return }
+            selection = values[index]
+        }
     }
 }

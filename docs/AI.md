@@ -1,6 +1,6 @@
 # Models
 
-OffAir currently uses the OpenAI API exclusively. Chat, AI Workbench, Live Translation and Interview Assistant share one GPT model and one API key. You can change the model in **AI Settings** (⌘,).
+OffAir currently uses the OpenAI API exclusively. AI Workbench, Live Translation and Interview Assistant share a default GPT model and one API key. You can change the model in **AI Settings** (⌘,).
 
 ## Picking a model
 
@@ -14,19 +14,19 @@ On upgrade, an older service selection resolves to OpenAI. OffAir keeps a suppor
 
 ## What leaves your Mac
 
-- What you type into the chat, the earlier turns of the same conversation and one fixed instruction ("be brief, answer in plain text") go directly to OpenAI over HTTPS.
-- In AI Workbench, each request includes the selected task, one text item or one or more images, and optional instructions. A PDF page is rendered locally and sent as an image. Files are identified by name only in the local queue. When you explicitly select automatic processing, a successful import starts a run. Each request can incur API charges.
+- In AI Workbench, each request includes the selected task, one text item or one or more images, and optional instructions. A PDF page is rendered locally and sent as an image. Solve Screen submits one whole display under the pointer immediately, even with automatic imports turned off. Select Area waits for Start unless automatic imports are enabled. Files are identified by name only in the local queue. When you explicitly select automatic processing, a successful import starts a run. Each request can incur API charges.
 - The speech tools use on-device recognition. After a pause or final transcription, text is sent for translation or to generate a suggested interview answer. The interview background field, when filled, accompanies each question. Audio buffers are not sent to the model.
 - OffAir sends your key to OpenAI in the Authorization header.
 - Model requests start when you submit content, when you enable automatic processing and import, or when you start a speech tool and it transcribes a phrase.
-- The chat keeps the conversation in memory. It is gone when you choose New Conversation, close the window or quit. Nothing is written to disk.
 - OffAir sets `store: false` on each request. Your OpenAI account terms govern data retention.
 
 Every tool starts with screen sharing protection enabled. Screen sharing settings do not limit what model providers receive. Local task templates and settings persist. The app keeps daily model usage totals without prompt text, answers, images, audio or keys. Clipboard copies and CSV exports are outside the app.
 
 ## Usage
 
-The dashboard counts OffAir model calls from this installation. Cancelled or unsuccessful streams may count as requests without token data. The price editor applies your USD rates per million tokens to all days for each model. If usage or pricing is incomplete the estimate is unavailable. It excludes subscriptions and non-token fees.
+The **This Mac** dashboard reads the local usage database in read-only mode. It covers session and proxy activity already synced on this Mac. The reader combines detail records and archived local days, accounts for cache-inclusive input and excludes matching successful proxy duplicates. Cost estimates come from the same local records. These records stay on the device and remain separate from the OffAir ledger. A missing database is reported explicitly.
+
+The separate OffAir API view counts model calls from this installation. Cancelled or unsuccessful streams may count as requests without token data. The price editor applies your USD rates per million tokens to all days for each model. If usage or pricing is incomplete the estimate is unavailable. It excludes subscriptions and non-token fees.
 
 OpenAI input totals include the cached portion. The ledger subtracts reported reads and writes before pricing ordinary input. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
 
@@ -48,7 +48,7 @@ The tests use a scripted transport. See [TESTED.md](TESTED.md) for coverage and 
 
 ## AI Workbench
 
-Quick answers use fast mode. Explanations use balanced mode. Other tasks include translation, summarization, text extraction, editing and local templates. Select the task before importing. Question modes split numbered questions with their answer choices, blocks separated by blank lines, or simple line-by-line lists. Other actions keep a pasted document together. The queue sends requests in order, without carrying over previous answers.
+Quick answers use fast mode. Explanations use balanced mode. Other tasks include translation, summarization, text extraction, editing and local templates. Select the task before importing. A workbench model selection applies to future submissions in that workbench only. Each job remembers its model until stopped or removed. Question modes split numbered questions with their answer choices, blocks separated by blank lines, or simple line-by-line lists. Other actions keep a pasted document together. The queue sends requests in order, without carrying over previous answers.
 
 The long side of a normalized image is limited to 2048 pixels and the encoded image to 4.5 MB. Drag in pictures, select files, use the camera or draw a screen rectangle. The app never starts a continuous screen recording for this tool. You can group two to four waiting images as one request.
 
@@ -149,7 +149,4 @@ The bundled app registers only `OpenAIProvider`. Other adapters are available to
 ## What is not there yet
 
 - Programs on this Mac that answer for a subscription, such as the Codex command line. The interface has room for them (`ProviderStatus.notInstalled`, `.notSignedIn`).
-- Markdown in the chat. The model is asked for plain text.
-- Saving a conversation.
-- A choice of service or model per tool. There is one choice for all tools.
 - A search of the web or of a question bank. AI Workbench sends input to the selected model without querying a search API.

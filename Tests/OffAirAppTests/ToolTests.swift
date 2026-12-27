@@ -67,7 +67,8 @@ private func makeIsland(_ registry: ToolRegistry) -> IslandController {
 @MainActor
 @Test func theAppComesWithANoteAndAWebPage() {
     let ids = BuiltInTools.registry.tools.map { $0.manifest.id }
-    #expect(Array(ids.prefix(3)) == ["note", "web", "chat"])
+    #expect(Array(ids.prefix(3)) == ["note", "web", "solve"])
+    #expect(!ids.contains("chat"))
     #expect(NoteTool.manifest.surface == .hidden)
     #expect(WebTool.manifest.needs == [.network])
 }

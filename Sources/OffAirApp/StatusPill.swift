@@ -25,15 +25,6 @@ extension OffAirStatus.Level {
         case .failing: return Strings.pillFailing
         }
     }
-
-    /// One word, for the narrow space beside the camera housing.
-    var chipLabel: String {
-        switch self {
-        case .hidden: return Strings.chipHidden
-        case .visible: return Strings.chipVisible
-        case .failing: return Strings.chipFailing
-        }
-    }
 }
 
 /// The capsule in the toolbar that says, at a glance, whether the window is hidden. Click it for details.
@@ -44,10 +35,10 @@ extension OffAirStatus.Level {
 final class StatusPill: NSControl {
     var level: OffAirStatus.Level = .hidden { didSet { refresh() } }
 
-    /// Use the one-word label. The island sets this.
+    /// The island keeps a full click target around a small status icon.
     var isCompact = false { didSet { refresh() } }
 
-    private var label: String { isCompact ? level.chipLabel : level.shortLabel }
+    private var label: String { level.shortLabel }
 
     private var hovering = false { didSet { needsDisplay = true } }
     private var pressed = false { didSet { needsDisplay = true } }
@@ -61,7 +52,6 @@ final class StatusPill: NSControl {
         super.init(frame: frame)
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
-        toolTip = Strings.tipStatus
         setAccessibilityRole(.button)
         refresh()
     }
@@ -69,6 +59,7 @@ final class StatusPill: NSControl {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private func refresh() {
+        toolTip = isCompact ? level.shortLabel + " · " + Strings.tipStatus : Strings.tipStatus
         setAccessibilityLabel(level.shortLabel)
         invalidateIntrinsicContentSize()
         needsDisplay = true
@@ -79,15 +70,16 @@ final class StatusPill: NSControl {
     }
 
     override var intrinsicContentSize: NSSize {
-        NSSize(width: ceil(StatusPill.leading + StatusPill.iconWidth + StatusPill.gap + textSize.width + StatusPill.trailing),
+        if isCompact { return NSSize(width: 28, height: 24) }
+        return NSSize(width: ceil(StatusPill.leading + StatusPill.iconWidth + StatusPill.gap + textSize.width + StatusPill.trailing),
                height: StatusPill.height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let tint = level.tint
-        let capsule = NSRect(x: 0, y: (bounds.height - StatusPill.height) / 2, width: bounds.width, height: StatusPill.height)
-        let base: CGFloat = dark ? 0.30 : 0.20
+        let capsule = isCompact ? bounds.insetBy(dx: 1, dy: 2) : bounds
+        let base: CGFloat = isCompact ? 0.16 : dark ? 0.30 : 0.20
         tint.withAlphaComponent(base + (pressed ? 0.16 : (hovering ? 0.08 : 0))).setFill()
         NSBezierPath(roundedRect: capsule, xRadius: capsule.height / 2, yRadius: capsule.height / 2).fill()
 
@@ -96,10 +88,12 @@ final class StatusPill: NSControl {
             .applying(NSImage.SymbolConfiguration(paletteColors: [iconColor]))
         if let icon = NSImage(systemSymbolName: level.symbolName, accessibilityDescription: nil)?.withSymbolConfiguration(configuration) {
             let size = icon.size
-            icon.draw(in: NSRect(x: StatusPill.leading + (StatusPill.iconWidth - size.width) / 2, y: capsule.midY - size.height / 2,
+            let center = isCompact ? bounds.midX : StatusPill.leading + StatusPill.iconWidth / 2
+            icon.draw(in: NSRect(x: center - size.width / 2, y: capsule.midY - size.height / 2,
                                  width: size.width, height: size.height))
         }
 
+        if isCompact { return }
         let color = dark ? NSColor(white: 1, alpha: 0.92) : NSColor(white: 0, alpha: 0.82)
         let text = label as NSString
         let size = textSize

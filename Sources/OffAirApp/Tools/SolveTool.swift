@@ -23,7 +23,11 @@ final class SolveTool: NSObject, OffAirTool {
     let loading = NSProgressIndicator()
     var optionsRow: NSStackView?
     var optionsHeight: NSLayoutConstraint?
+    let screenHint = WorkbenchButton(title: Strings.taskFullAnswer + "   ⇧⌘2", target: nil, action: nil)
+    let queueButton = WorkbenchButton(title: "", target: nil, action: nil)
     let hintButton = WorkbenchButton(title: "", target: nil, action: nil)
+    let displayButton = WorkbenchButton(title: Strings.taskFullAnswer, target: nil, action: nil)
+    let shortcutButton = SymbolButton(symbol: "keyboard", tip: Strings.taskShortcut)
     let regionButton = WorkbenchButton(title: Strings.taskRegion, target: nil, action: nil)
     let groupButton = WorkbenchButton(title: Strings.taskAttach, target: nil, action: nil)
     let pageButton = WorkbenchButton(title: "", target: nil, action: nil)
@@ -31,7 +35,8 @@ final class SolveTool: NSObject, OffAirTool {
     let nextButton = SymbolButton(symbol: "chevron.right", tip: Strings.taskNext)
     var isCompact: Bool { context.surface.placement == .island }
     private var pageIndex = 0
-    private var isSelecting = false
+    private var captureMode: CaptureMode?
+    private var isSelecting: Bool { captureMode != nil }
     private var regionToken = 0
     private var holdUntil = Date.distantPast
     var keepsIslandOpen: Bool { isSelecting || isImporting || isAnswering || Date() < holdUntil }
@@ -52,7 +57,7 @@ final class SolveTool: NSObject, OffAirTool {
     private var lastDestination: (service: String, model: String)?
 
     let dropView = SolveDropView()
-    let table = NSTableView()
+    let table = SolveTable()
     let summary = NSTextField(labelWithString: "")
     let progress = BatchProgress()
     let blankLabel = NSTextField(labelWithString: Strings.batchBlank)
@@ -76,6 +81,11 @@ final class SolveTool: NSObject, OffAirTool {
     let cameraButton = WorkbenchButton(title: Strings.solveCamera, target: nil, action: nil)
     let takePhotoButton = WorkbenchButton(title: Strings.solveTakePhoto, target: nil, action: nil)
     let modeControl = TaskMenu()
+    let modelControl = TaskMenu()
+    private var selectedModel: String? {
+        guard context.ai.supportsModelSelection else { return nil }
+        return modelControl.selectedItem?.representedObject as? String
+    }
     let noteField = NSTextField()
     let clearButton = WorkbenchButton(title: Strings.solveClear, target: nil, action: nil)
     let solveButton = WorkbenchButton(title: Strings.solveAction, target: nil, action: nil)
@@ -86,7 +96,17 @@ final class SolveTool: NSObject, OffAirTool {
     private let camera: CameraSource
     private(set) var batch = SolveBatch()
     private(set) var selectedIndex: Int?
-    private var activeIndex: Int?
+    // Store an approved job by identity. Queue edits can change every row number while a stream is running.
+    private struct Job {
+        let id: UUID
+        let action: AIAction
+        let model: String?
+        let note: String
+        let destination: (service: String, model: String)?
+    }
+    private var jobs: [Job] = []
+    private var activeID: UUID?
+    private var activeIndex: Int? { activeID.flatMap { id in batch.items.firstIndex { $0.id == id } } }
     private var followActive = true
     private var importing: Task<Void, Never>?
     private var destinationTask: Task<Void, Never>?
@@ -144,17 +164,21 @@ final class SolveTool: NSObject, OffAirTool {
         placeholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         for button in [chooseButton, pasteButton, cameraButton, takePhotoButton, clearButton, solveButton,
-                       removeButton, redoButton, copyButton, copyAllButton, exportButton, regionButton, groupButton, pageButton] {
+                       removeButton, redoButton, copyButton, copyAllButton, exportButton, regionButton, displayButton, groupButton, pageButton] {
             button.bezelStyle = .rounded
         }
         for button in [removeButton, clearButton, redoButton, copyButton, pageButton, groupButton] { button.controlSize = .small }
         for (button, action) in [(removeButton, #selector(removeSelected)), (redoButton, #selector(redo)),
-                                 (regionButton, #selector(captureRegion)), (groupButton, #selector(groupPictures)),
+                                 (regionButton, #selector(captureRegion)), (displayButton, #selector(captureDisplay)),
+                                 (groupButton, #selector(groupPictures)),
                                  (pageButton, #selector(flipPage)), (copyButton, #selector(copyAnswer)), (copyAllButton, #selector(copyAll)),
                                  (exportButton, #selector(exportCSV)), (autoButton, #selector(toggleAuto))] {
             button.target = self
             button.action = action
         }
+        shortcutButton.target = NSApp?.delegate as? AppDelegate
+        shortcutButton.action = #selector(AppDelegate.showCaptureShortcuts(_:))
+        table.deleteSelection = { [weak self] in self?.removeSelected() }
         settingsButton.target = self
         settingsButton.action = #selector(openSettings)
         previousButton.target = self
@@ -163,6 +187,12 @@ final class SolveTool: NSObject, OffAirTool {
         nextButton.action = #selector(nextItem)
         optionButton.target = self
         optionButton.action = #selector(toggleOptions)
+        screenHint.target = self
+        screenHint.action = #selector(captureDisplay)
+        screenHint.toolTip = Strings.taskDisplayHint
+        queueButton.target = self
+        queueButton.action = #selector(showQueue)
+        queueButton.toolTip = Strings.batchQueue
         hintButton.target = self
         hintButton.action = #selector(captureRegion)
         groupButton.toolTip = Strings.taskGroupHint
@@ -182,8 +212,21 @@ final class SolveTool: NSObject, OffAirTool {
         clearButton.action = #selector(clearQuestion)
         solveButton.target = self
         solveButton.action = #selector(solveOrStop)
-        modeControl.target = self
-        modeControl.action = #selector(chooseMode)
+        modelControl.heading = Strings.modelLabel
+        modelControl.onChange = { [weak self] in self?.chooseModel() }
+        modelControl.toolTip = Strings.solveModelHint
+        modelControl.setAccessibilityLabel(Strings.modelLabel)
+        modelControl.controlSize = .small
+        modelControl.isBordered = false
+        modelControl.focusRingType = .none
+        for group in OpenAIProvider.modelGroups {
+            for id in group {
+                modelControl.addItem(withTitle: Self.shortModel(id))
+                modelControl.lastItem?.representedObject = id
+                modelControl.lastItem?.toolTip = Strings.modelTitle(id)
+            }
+        }
+        modeControl.onChange = { [weak self] in self?.chooseMode() }
         modeControl.addItems(withTitles: WorkbenchActions.all.map(\.localizedName))
         let saved = context.settings.string("action") ?? (context.settings.bool("explain") ? "explain" : "answer")
         modeControl.selectItem(at: WorkbenchActions.all.firstIndex { $0.id == saved } ?? 0)
@@ -222,7 +265,7 @@ final class SolveTool: NSObject, OffAirTool {
     func activate() { showDestination() }
 
     func deactivate() {
-        isSelecting = false
+        captureMode = nil
         regionToken += 1
         context.screen?.cancel()
         cancelImport()
@@ -239,33 +282,48 @@ final class SolveTool: NSObject, OffAirTool {
         let paste = NSMenuItem(title: Strings.solvePaste, action: #selector(pasteImage), keyEquivalent: "v")
         paste.keyEquivalentModifierMask = [.command, .shift]
         paste.target = self
-        let region = NSMenuItem(title: Strings.taskRegion, action: #selector(captureRegion), keyEquivalent: "1")
-        region.target = self
-        region.keyEquivalentModifierMask = [.command, .shift]
-        for (entry, symbol) in [(region, "viewfinder"), (choose, "folder"), (paste, "doc.on.clipboard"), (clear, "trash")] {
+        let captureItems = CaptureMode.allCases.map { mode in
+            let action = mode == .region ? #selector(captureRegion) : #selector(captureDisplay)
+            let item = NSMenuItem(title: mode.title, action: action, keyEquivalent: mode.key)
+            item.target = self
+            item.keyEquivalentModifierMask = [.command, .shift]
+            item.image = NSImage(systemSymbolName: mode == .region ? "viewfinder" : "display", accessibilityDescription: nil)
+            return item
+        }
+        for (entry, symbol) in [(choose, "folder"), (paste, "doc.on.clipboard"), (clear, "trash")] {
             entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
-        return [region, choose, paste, clear]
+        return captureItems + [choose, paste, clear]
     }
 
     // MARK: Import
 
-    @objc func captureRegion() {
-        guard !isAnswering, !isImporting, !isSelecting, !isCapturingPhoto else { return }
+    @objc func captureRegion() { capture(.region) }
+    @objc func captureDisplay() { capture(.display) }
+
+    func capture(_ mode: CaptureMode) {
+        modelControl.choiceHost?.dismissChoices()
+        guard !isImporting, !isSelecting, !isCapturingPhoto else { return }
         guard let screen = context.screen else { showNotice(Strings.taskRegionOS); return }
         stopCamera()
-        isSelecting = true
+        captureMode = mode
         regionToken += 1
         let token = regionToken
+        let destination = context.ai.destination
         updateControls()
-        screen.select { [weak self] result in
+        let completion: (Result<CGImage, RegionError>) -> Void = { [weak self] result in
             guard let self, self.isSelecting, token == self.regionToken else { return }
-            self.isSelecting = false
+            self.captureMode = nil
             self.holdUntil = Date().addingTimeInterval(6)
             switch result {
             case .success(let image):
                 if let picture = QuestionImage.jpeg(image) {
-                    self.addPicture(picture, name: Strings.taskRegion)
+                    let changed = destination?.service != self.context.ai.destination?.service ||
+                                  destination?.model != self.context.ai.destination?.model
+                    let name = mode == .display ? Strings.taskFullScreen : Strings.taskRegion
+                    var result = SolveImport(existing: self.batch.items)
+                    result.add(.picture(picture, name: name))
+                    self.add(result, answerNow: mode == .display, destinationChanged: changed)
                 } else { self.showNotice(Strings.taskRegionError) }
             case .failure(.permission): self.showNotice(Strings.taskPermission)
             case .failure(.unavailable): self.showNotice(Strings.taskRegionOS)
@@ -274,8 +332,11 @@ final class SolveTool: NSObject, OffAirTool {
             }
             self.updateControls()
         }
+        switch mode {
+        case .region: screen.select(completion)
+        case .display: screen.captureDisplay(completion)
+        }
     }
-
 
     @objc func chooseImage() {
         guard !isAnswering, !isImporting, !isSelecting else { return }
@@ -334,7 +395,7 @@ final class SolveTool: NSObject, OffAirTool {
         add(result)
     }
 
-    private func add(_ result: SolveImport) {
+    private func add(_ result: SolveImport, answerNow: Bool = false, destinationChanged: Bool = false) {
         holdUntil = Date().addingTimeInterval(6)
         let first = batch.items.count
         batch.items += result.inputs.map { SolveItem(input: $0) }
@@ -347,8 +408,12 @@ final class SolveTool: NSObject, OffAirTool {
             showNotice(Strings.batchFull)
         } else if result.skipped > 0 {
             showNotice(Strings.batchSkipped(result.skipped))
-        } else if autoButton.state == .on {
-            run(Array(first..<batch.items.count))
+        } else if destinationChanged {
+            showDestination()
+            autoButton.state = .off
+            showNotice(Strings.batchChanged)
+        } else if answerNow || autoButton.state == .on {
+            run(Array(first..<batch.items.count), answerNow: answerNow, append: true)
         }
         updateControls()
     }
@@ -379,23 +444,56 @@ final class SolveTool: NSObject, OffAirTool {
         updateControls()
     }
 
+    func queueMenu() -> NSMenu {
+        let menu = NSMenu(title: Strings.batchQueue)
+        for (index, item) in batch.items.enumerated() {
+            let text = item.answer.isEmpty ? item.input.title : item.answer
+            let preview = String(text.prefix(36).prefix { !$0.isNewline })
+            let model = jobs.first(where: { $0.id == item.id })?.model ?? item.model
+            let caption = model.map { "   " + Self.shortModel($0) } ?? ""
+            let title = "\(index + 1)   \(item.state.label)   \(preview)\(caption)"
+            let entry = NSMenuItem(title: title, action: #selector(jumpToItem(_:)), keyEquivalent: "")
+            entry.state = index == selectedIndex ? .on : .off
+            entry.target = self
+            entry.representedObject = item.id
+            menu.addItem(entry)
+        }
+        return menu
+    }
+
+    @objc private func showQueue() {
+        queueButton.choiceHost?.present(queueMenu(), layout: .queue)
+    }
+
+    @objc private func jumpToItem(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? UUID, let row = batch.items.firstIndex(where: { $0.id == id }) else { return }
+        select(row, user: true)
+    }
+
     @objc private func previousItem() { select((selectedIndex ?? 0) - 1, user: true) }
     @objc private func nextItem() { select((selectedIndex ?? 0) + 1, user: true) }
 
     @objc private func removeSelected() {
-        guard let index = selectedIndex, !isAnswering, !isImporting else { return }
-        stopCamera()
+        guard let index = selectedIndex, !isImporting, !isSelecting, !isCameraOn else { return }
+        let indices = isCompact ? IndexSet(integer: index) : table.selectedRowIndexes
+        guard let first = indices.first, indices.allSatisfy(batch.items.indices.contains) else { return }
+        let removed = Set(indices.map { batch.items[$0].id })
+        jobs.removeAll { removed.contains($0.id) }
+        if let activeID, removed.contains(activeID) {
+            answering?.cancel()
+            answering = nil
+            self.activeID = nil
+        }
         selectedIndex = nil
-        let indices = table.selectedRowIndexes
-        if indices.isEmpty { batch.items.remove(at: index) }
-        else { for row in indices.reversed() { batch.items.remove(at: row) } }
+        for row in indices.reversed() { batch.items.remove(at: row) }
         table.reloadData()
         feedback.stringValue = ""
-        if batch.items.isEmpty { renderSelection() } else { select(min(index, batch.items.count - 1)) }
+        if batch.items.isEmpty { renderSelection() } else { select(min(first, batch.items.count - 1)) }
+        if !isAnswering { startNext() }
     }
 
     @objc func clearQuestion() {
-        isSelecting = false
+        captureMode = nil
         regionToken += 1
         context.screen?.cancel()
         cancelImport()
@@ -569,14 +667,15 @@ final class SolveTool: NSObject, OffAirTool {
         if let selectedIndex { run([selectedIndex]) }
     }
 
-    private func run(_ indices: [Int]) {
-        guard !indices.isEmpty, !isAnswering, !isImporting, !isStartingCamera, !isCameraOn, !isCapturingPhoto else { return }
-        let note = noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !isSelecting else { return }
-        if action.id == "custom" && note.isEmpty { showNotice(Strings.taskCustom); return }
-        let selectedAction = action
-        let ai = context.ai
-        let destination = ai.destination
+    private func run(_ indices: [Int], answerNow: Bool = false, append: Bool = false) {
+        guard !indices.isEmpty, append || !isAnswering, !isImporting, !isSelecting,
+              !isStartingCamera, !isCameraOn, !isCapturingPhoto else { return }
+        // A screen answer must never run an unrelated template or its instructions.
+        let quick = answerNow && !isQuestion
+        let selectedAction = quick ? WorkbenchActions.quick : action
+        let note = quick ? "" : noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if selectedAction.id == "custom" && note.isEmpty { showNotice(Strings.taskCustom); return }
+        let destination = context.ai.destination
         guard destination?.service == lastDestination?.service, destination?.model == lastDestination?.model else {
             showDestination()
             autoButton.state = .off
@@ -585,64 +684,80 @@ final class SolveTool: NSObject, OffAirTool {
         }
         feedback.stringValue = ""
         followActive = true
+        let model = selectedModel
+        jobs += indices.map { Job(id: batch.items[$0].id, action: selectedAction, model: model, note: note, destination: destination) }
+        if !isAnswering { startNext() }
+    }
+
+    private func startNext() {
+        guard !jobs.isEmpty else {
+            holdUntil = Date().addingTimeInterval(8)
+            updateControls()
+            return
+        }
+        let job = jobs.removeFirst()
+        let ai = context.ai
+        activeID = job.id
         answering = Task { [weak self] in
-            for index in indices {
-                guard !Task.isCancelled, let self else { return }
-                // A settings change must not silently redirect the rest of an approved batch.
-                guard ai.destination?.service == destination?.service, ai.destination?.model == destination?.model else {
-                    self.showDestination()
-                    self.showNotice(Strings.batchChanged)
-                    self.autoButton.state = .off
-                    break
-                }
-                self.activeIndex = index
-                self.batch.items[index].start()
-                self.batch.items[index].taskName = selectedAction.localizedName
-                if self.followActive { self.select(index) }
-                self.refresh(index)
-                let request = Self.request(for: self.batch.items[index].input, note: note, action: selectedAction)
-                var pause = false
-                do {
-                    stream: for try await event in ai.respond(request) {
-                        guard !Task.isCancelled else { return }
-                        switch event {
-                        case .text(let piece):
-                            self.batch.items[index].answer += piece
-                            if index == self.selectedIndex { self.append(piece, .answer) }
-                        case .finished(let finish):
-                            self.batch.items[index].finish(finish.reason)
-                            break stream
-                        }
-                    }
-                    guard !Task.isCancelled else { return }
-                    if self.batch.items[index].state == .answering { throw AIError.interrupted }
-                } catch {
-                    guard !Task.isCancelled else { return }
-                    self.batch.items[index].fail(Strings.describe(error))
-                    pause = SolveBatch.shouldPause(after: error)
-                }
-                self.activeIndex = nil
-                if pause {
-                    self.autoButton.state = .off
-                    self.select(index)
-                }
-                self.refresh(index)
-                if pause { break }
-                await Task.yield()
+            guard !Task.isCancelled, let self, let index = self.activeIndex else { return }
+            // A settings change must not silently redirect the rest of an approved batch.
+            guard ai.destination?.service == job.destination?.service, ai.destination?.model == job.destination?.model else {
+                self.jobs.removeAll()
+                self.activeID = nil
+                self.answering = nil
+                self.showDestination()
+                self.autoButton.state = .off
+                self.showNotice(Strings.batchChanged)
+                self.updateControls()
+                return
             }
-            guard !Task.isCancelled, let self else { return }
+            self.batch.items[index].start()
+            self.batch.items[index].model = job.model
+            self.batch.items[index].taskName = job.action.localizedName
+            if self.followActive { self.select(index) }
+            self.refresh(index)
+            let request = Self.request(for: self.batch.items[index].input, note: job.note, action: job.action)
+            var pause = false
+            do {
+                stream: for try await event in ai.respond(request, openAIModel: job.model) {
+                    guard !Task.isCancelled, let row = self.activeIndex else { return }
+                    switch event {
+                    case .text(let piece):
+                        self.batch.items[row].answer += piece
+                        if row == self.selectedIndex { self.append(piece, .answer) }
+                    case .finished(let finish):
+                        self.batch.items[row].finish(finish.reason)
+                        break stream
+                    }
+                }
+                guard !Task.isCancelled, let row = self.activeIndex else { return }
+                if self.batch.items[row].state == .answering { throw AIError.interrupted }
+            } catch {
+                guard !Task.isCancelled, let row = self.activeIndex else { return }
+                self.batch.items[row].fail(Strings.describe(error))
+                pause = SolveBatch.shouldPause(after: error)
+            }
+            guard let row = self.activeIndex else { return }
+            self.activeID = nil
             self.answering = nil
-            self.holdUntil = Date().addingTimeInterval(8)
-            self.updateControls()
+            if pause {
+                self.jobs.removeAll()
+                self.autoButton.state = .off
+                self.select(row)
+            }
+            self.refresh(row)
+            self.startNext()
         }
         updateControls()
     }
 
     func stopAnswer() {
+        jobs.removeAll()
         answering?.cancel()
         answering = nil
-        if let index = activeIndex {
-            activeIndex = nil
+        let index = activeIndex
+        activeID = nil
+        if let index, batch.items[index].state == .answering {
             batch.items[index].state = .stopped
             refresh(index)
         }
@@ -705,6 +820,17 @@ final class SolveTool: NSObject, OffAirTool {
         updateControls()
     }
 
+    static func shortModel(_ id: String) -> String {
+        Strings.modelTitle(id).components(separatedBy: "  ·  ")[0]
+    }
+
+    @objc private func chooseModel() {
+        updatePlaceholder()
+        updateControls()
+        feedback.textColor = .secondaryLabelColor
+        feedback.stringValue = Strings.solveModelHint
+    }
+
     private var missingKey = false
     private func showDestination() {
         destinationTask?.cancel()
@@ -713,8 +839,13 @@ final class SolveTool: NSObject, OffAirTool {
         if let lastDestination, lastDestination.service != ai.destination?.service || lastDestination.model != ai.destination?.model {
             autoButton.state = .off
         }
+        if let current = ai.destination, current.model != lastDestination?.model || current.service != lastDestination?.service {
+            modelControl.selectItem(at: modelControl.indexOfItem(withRepresentedObject: current.model))
+        }
+        modelControl.isHidden = !ai.supportsModelSelection
+        destinationLabel.isHidden = ai.supportsModelSelection
         lastDestination = ai.destination
-        destinationLabel.stringValue = ai.destination.map { "\($0.service) · \($0.model)" } ?? Strings.chatNoService
+        destinationLabel.stringValue = ai.destination.map { "\($0.service) · \($0.model)" } ?? Strings.aiNoService
         updatePlaceholder()
         destinationTask = Task { [weak self] in
             let status = await ai.status()
@@ -726,46 +857,61 @@ final class SolveTool: NSObject, OffAirTool {
 
     private func updatePlaceholder() {
         guard let destination = context.ai.destination else {
-            transcript.placeholder = Strings.chatNoService
+            transcript.placeholder = Strings.aiNoService
             return
         }
+        let model = selectedModel ?? destination.model
         if selected?.state == .answering {
             transcript.placeholder = Strings.batchAnswering
         } else if missingKey {
-            transcript.placeholder = Strings.chatNoKey
+            transcript.placeholder = Strings.aiNoKey
         } else if isCompact || !isQuestion {
             transcript.placeholder = selected == nil ? Strings.taskInput + "\n" + destinationLabel.stringValue
-                : Strings.solveReady(service: destination.service, model: destination.model)
+                : Strings.solveReady(service: destination.service, model: model)
         } else {
             transcript.placeholder = selected == nil
-                ? Strings.solveEmpty(service: destination.service, model: destination.model)
-                : Strings.solveReady(service: destination.service, model: destination.model)
+                ? Strings.solveEmpty(service: destination.service, model: model)
+                : Strings.solveReady(service: destination.service, model: model)
         }
         if isCompact && selected == nil && !missingKey {
             transcript.placeholder = ""
         }
-        hintButton.isHidden = selected != nil || isImporting || isSelecting || missingKey || !transcript.string.isEmpty
+        updateCaptureHints()
         transcript.needsDisplay = true
+    }
+
+    private func updateCaptureHints() {
+        hintButton.isHidden = selected != nil || isImporting || isSelecting || missingKey || !transcript.string.isEmpty
+        screenHint.isHidden = hintButton.isHidden
+        if isCompact {
+            regionButton.isHidden = !hintButton.isHidden
+            displayButton.isHidden = !hintButton.isHidden
+        }
     }
 
     private func showNotice(_ text: String) {
         feedback.textColor = .systemOrange
         feedback.stringValue = text
         if transcript.string.isEmpty {
-            hintButton.isHidden = true
             append(text + "\n", .notice)
+            updateCaptureHints()
         }
     }
 
     func updateControls() {
         let ready = !isAnswering && !isImporting && !isSelecting && !isStartingCamera && !isCapturingPhoto
-        for control in [chooseButton, pasteButton, cameraButton, regionButton, autoButton, noteField, modeControl] as [NSControl] {
+        for control in [chooseButton, pasteButton, cameraButton, autoButton, noteField, modeControl] as [NSControl] {
             control.isEnabled = ready
         }
         modeControl.isEnabled = ready && plugin == nil
+        modelControl.isEnabled = !isSelecting && !isImporting
         dropView.acceptsDrop = ready
         takePhotoButton.isEnabled = ready && isCameraOn
-        removeButton.isEnabled = ready && !isCameraOn && selected != nil
+        let canCapture = !isImporting && !isSelecting && !isStartingCamera && !isCapturingPhoto
+        regionButton.isEnabled = canCapture
+        displayButton.isEnabled = canCapture
+        removeButton.isEnabled = canCapture && !isCameraOn && (isCompact ? selected != nil : table.numberOfSelectedRows > 0)
+        if isCompact { removeButton.isHidden = selected == nil }
         clearButton.isEnabled = selected != nil || !ready || isCameraOn
         let count = batch.items.count
         let pending = batch.pending
@@ -785,18 +931,18 @@ final class SolveTool: NSObject, OffAirTool {
         progress.doubleValue = Double(done + review)
         summary.stringValue = isImporting ? Strings.batchReading : Strings.batchProgress(done, count, review)
         let resultName = isQuestion ? Strings.batchAnswer : Strings.taskResult
-        resultTitle.stringValue = isSelecting ? Strings.taskRegion : isImporting ? Strings.batchReading :
-            selected?.state == .answering ? Strings.batchAnswering : selected == nil ? Strings.taskReady : resultName
+        resultTitle.stringValue = captureMode?.title ?? (isImporting ? Strings.batchReading :
+            selected?.state == .answering ? Strings.batchAnswering : selected == nil ? Strings.taskReady : resultName)
         if isImporting || isAnswering || isSelecting { loading.startAnimation(nil) } else { loading.stopAnimation(nil) }
         thumb.isHidden = image == nil || selected?.state == .waiting
-        hintButton.isHidden = selected != nil || isImporting || isSelecting || missingKey || !transcript.string.isEmpty
+        updateCaptureHints()
         hintButton.title = isQuestion ? Strings.taskCaptureQuestion : Strings.taskRegion
         hintButton.isEnabled = ready
         if isCompact {
             solveButton.isHidden = selected == nil || (!isAnswering && pending.isEmpty && failed.isEmpty && count > 1)
             previousButton.isHidden = count < 2
             nextButton.isHidden = count < 2
-            sourceLabel.stringValue = selected.map { String($0.input.title.prefix(128).prefix { !$0.isNewline }) } ?? destinationLabel.stringValue
+            sourceLabel.stringValue = selected.map { String($0.input.title.prefix(128).prefix { !$0.isNewline }) } ?? (selectedModel == nil ? destinationLabel.stringValue : "OpenAI API")
         } else {
             groupButton.isHidden = batch.items.filter { $0.state == .waiting && $0.input.images.count == 1 }.count < 2
             redoButton.isHidden = count < 2
@@ -807,7 +953,20 @@ final class SolveTool: NSObject, OffAirTool {
             let name = isCompact ? item.input.title : item.taskName.isEmpty ? resultName : item.taskName
             return "\(index + 1)/\(count)  ·  \(item.state.label)  ·  " + String(name.prefix(100).prefix { !$0.isNewline })
         } ?? resultName
-        if isCompact { answerLabel.stringValue = count > 1 ? "\((selectedIndex ?? 0) + 1)/\(count)" : "" }
+        if isCompact {
+            answerLabel.isHidden = true
+            queueButton.isHidden = count < 2
+            queueButton.title = "\((selectedIndex ?? 0) + 1)/\(count)"
+            queueButton.setAccessibilityLabel(Strings.batchQueue + " " + queueButton.title)
+            resultTitle.isHidden = !modelControl.isHidden
+        }
+        if let selected, let model = jobs.first(where: { $0.id == selected.id })?.model ?? selected.model ?? selectedModel {
+            let caption = Self.shortModel(model)
+            if isCompact {
+                answerLabel.stringValue = selected.state.label + " · " + caption
+                answerLabel.isHidden = false
+            } else { answerLabel.stringValue += " · " + caption }
+        }
         redoButton.isEnabled = ready && !isCameraOn && selected?.state != .waiting
         copyButton.isEnabled = selected?.answer.isEmpty == false && selected?.state != .answering
         copyAllButton.isEnabled = ready && batch.items.contains { !$0.answer.isEmpty }

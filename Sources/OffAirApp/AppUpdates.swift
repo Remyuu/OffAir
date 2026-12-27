@@ -29,6 +29,8 @@ final class AppUpdates: NSObject, SPUStandardUserDriverDelegate, NSMenuItemValid
 
     func start() { controller.startUpdater() }
 
+    static let toggleID = NSUserInterfaceItemIdentifier("updateToggle")
+
     func menuItems() -> [NSMenuItem] {
         func item(_ title: String, _ action: Selector) -> NSMenuItem {
             let entry = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -37,8 +39,10 @@ final class AppUpdates: NSObject, SPUStandardUserDriverDelegate, NSMenuItemValid
         }
         let check = item(pending ? Strings.updateAvailable : Strings.checkUpdates, #selector(checkNow))
         check.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
-        return [check, item(Strings.checkAutomatically, #selector(toggleChecks)),
-                item(Strings.installAutomatically, #selector(toggleInstall))]
+        let toggles = [item(Strings.checkAutomatically, #selector(toggleChecks)),
+                       item(Strings.installAutomatically, #selector(toggleInstall))]
+        for entry in toggles { entry.identifier = Self.toggleID }
+        return [check] + toggles
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {

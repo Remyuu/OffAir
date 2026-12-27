@@ -51,12 +51,24 @@ public final class AIService {
 
     /// Sends a request to the current provider.
     public func respond(_ request: AIRequest) -> AsyncThrowingStream<AIEvent, Error> {
+        respond(request, openAIModel: nil)
+    }
+
+    func respond(_ request: AIRequest, openAIModel: String?) -> AsyncThrowingStream<AIEvent, Error> {
         guard let provider = current else {
             return AsyncThrowingStream { $0.finish(throwing: AIError.noProvider) }
         }
-        let stream = provider.respond(request)
+        let stream: AsyncThrowingStream<AIEvent, Error>
+        if let openAIModel {
+            guard let openAI = provider as? OpenAIProvider, OpenAIProvider.suggestedModels.contains(openAIModel) else {
+                return AsyncThrowingStream { $0.finish(throwing: AIError.invalidRequest("Unsupported GPT model.")) }
+            }
+            stream = openAI.respond(request, model: openAIModel)
+        } else {
+            stream = provider.respond(request)
+        }
         guard let usage else { return stream }
-        let start = Date(), requested = provider.model
+        let start = Date(), requested = openAIModel ?? provider.model
         return AsyncThrowingStream { continuation in
             let worker = Task { @MainActor in
                 var reported = false

@@ -146,9 +146,6 @@ enum Strings {
     static let savedNoteName = tr("Note", "笔记", "メモ")
 
     // The island
-    static let chipHidden = tr("Hidden", "已隐藏", "非表示")
-    static let chipVisible = tr("Visible", "共享可见", "共有に表示")
-    static let chipFailing = tr("At risk", "未生效", "保護なし")
     static let tipShowWeb = tr("Show the web page", "切换到网页", "Web ページを表示")
     static let tipShowNote = tr("Show the note", "切换到笔记", "メモを表示")
     static let keepOpen = tr("Keep Open", "保持展开", "開いたままにする")
@@ -205,21 +202,12 @@ enum Strings {
     }
     // Models
     static let aiSettings = tr("AI Settings…", "AI 设置…", "AI 設定…")
-    static let chatPrompt = tr("Ask a question", "输入问题", "質問を入力")
-    static let tipSend = tr("Send", "发送", "送信")
-    static let tipStop = tr("Stop", "停止", "停止")
-    static let newConversation = tr("New Conversation", "新对话", "新規会話")
-    static func chatEmpty(service: String, model: String) -> String {
-        tr("What you type here is sent to \(service), model \(model), with your own key. The conversation is not saved.",
-           "你在这里输入的内容，会用你自己的密钥发给 \(service)（模型 \(model)）。对话不会保存。",
-           "ここに入力した内容は、自分のキーで \(service)（モデル \(model)）に送られます。会話は保存されません。")
-    }
-    static let chatNoKey = tr("No key yet. Choose AI Settings (⌘,) and enter one.",
+    static let aiNoKey = tr("No key yet. Choose AI Settings (⌘,) and enter one.",
                               "还没有密钥。打开“AI 设置”（⌘,）填一个。",
                               "キーがまだありません。「AI 設定」（⌘,）で入力してください。")
-    static let chatNoService = tr("No service is set up.", "还没有可用的服务。", "利用できるサービスがありません。")
-    static let chatRefused = tr("The service declined to answer this.", "服务拒绝回答这个问题。", "サービスがこの質問への回答を断りました。")
-    static let chatCutOff = tr("The answer was cut off at the length limit.", "回答达到长度上限，被截断了。", "回答は長さの上限で打ち切られました。")
+    static let aiNoService = tr("No service is set up.", "还没有可用的服务。", "利用できるサービスがありません。")
+    static let aiRefused = tr("The service declined to answer this.", "服务拒绝回答这个问题。", "サービスがこの質問への回答を断りました。")
+    static let aiCutOff = tr("The answer was cut off at the length limit.", "回答达到长度上限，被截断了。", "回答は長さの上限で打ち切られました。")
     // AI workbench
     static let taskOptions = tr("Instructions and automation", "备注与自动处理", "指示と自動実行")
     static let taskQuestion = tr("Question", "原题", "問題")
@@ -234,11 +222,17 @@ enum Strings {
     static let taskAuto = tr("Auto-run on import", "导入后自动处理", "追加時に自動実行")
     static let taskAutoShort = tr("Auto", "自动", "自動")
     static let taskRegion = tr("Select Area", "截取选区", "範囲を選択")
-    static let taskRegionError = tr("Could not capture the selected area.", "无法截取该选区。", "範囲を取得できません。")
-    static let taskPermission = tr("Allow screen recording in System Settings to capture an area.", "请在系统设置中允许录屏，再截取选区。", "システム設定で画面収録を許可してください。")
-    static let taskRegionOS = tr("Area capture requires macOS 14 or later.", "选区截图需要 macOS 14 或更新版本。", "範囲の取得には macOS 14 以降が必要です。")
+    static let taskFullAnswer = tr("Solve Screen", "全屏答题", "全画面で解答")
+    static let taskFullScreen = tr("Full screen", "全屏截图", "画面全体")
+    static let taskDisplayHint = tr("⇧⌘2 · Send the entire screen under the pointer to the model to answer immediately.",
+                                    "⇧⌘2 · 将鼠标所在的整个屏幕直接发给模型答题。", "⇧⌘2 · ポインタのある画面全体をモデルに送信して解答します。")
+    static let taskRegionError = tr("Could not capture the screen.", "无法截取屏幕。", "画面を取得できません。")
+    static let taskPermission = tr("Allow screen recording in System Settings to take screenshots.", "请在系统设置中允许录屏，再截图。", "システム設定で画面収録を許可してください。")
+    static let taskRegionOS = tr("Screenshots require macOS 14 or later.", "截图需要 macOS 14 或更新版本。", "画面の取得には macOS 14 以降が必要です。")
     static let taskSelectHint = tr("Drag to capture an area. Escape cancels.", "拖动框选要截取的区域，按 Esc 取消", "ドラッグで範囲を選択、Esc でキャンセル")
-    static let taskShortcut = tr("Global Area Shortcut  ⇧⌘1", "全局选区快捷键  ⇧⌘1", "範囲選択ショートカット  ⇧⌘1")
+    static let taskShortcut = tr("Global Capture Shortcuts", "全局截图快捷键", "グローバル撮影ショートカット")
+    static let shortcutOff = tr("Off", "关闭", "オフ")
+    static let taskDelete = tr("Delete item", "删除当前题", "この項目を削除")
     static let taskConflict = tr("Shortcut unavailable", "快捷键不可用", "ショートカットを使用できません")
     static let taskPrevious = tr("Previous item", "上一项", "前へ")
     static let taskNext = tr("Next item", "下一项", "次へ")
@@ -278,7 +272,7 @@ enum Strings {
     static let batchBlank = tr("No items yet", "尚未添加内容", "項目はありません")
     static let batchClipboard = tr("Pasted image", "粘贴的图片", "貼り付けた画像")
     static let batchPhoto = tr("Photo", "拍摄的题目", "撮影した問題")
-    static let batchRemove = tr("Remove", "移除所选", "削除")
+    static let batchRemove = tr("Delete Selected", "删除所选", "選択を削除")
     static let batchRedo = tr("Run Again", "重新处理", "再実行")
     static let batchRetry = tr("Retry", "重试未完成项", "再試行")
     static let batchResume = tr("Resume", "继续", "再開")
@@ -324,6 +318,8 @@ enum Strings {
     static let solvePhotoFailed = tr("The camera did not give a picture.", "摄像头没有给出照片。", "カメラから写真を取得できませんでした。")
     static let keyLabel = tr("OpenAI API key", "OpenAI API 密钥", "OpenAI API キー")
     static let modelLabel = tr("GPT model", "GPT 模型", "GPT モデル")
+    static let solveModelHint = tr("Model for new requests in this workbench. Submitted items keep their model.",
+                                   "仅用于此工作台的新请求，已提交的题目仍用原模型。", "この画面の新規リクエスト用です。送信済みの項目は変更されません。")
     static let modelScope = tr("\(OpenAIProvider.suggestedModels.count) models · All AI tools",
                                "共 \(OpenAIProvider.suggestedModels.count) 款 · 所有 AI 工具共用",
                                "全 \(OpenAIProvider.suggestedModels.count) 種類 · 全 AI ツール共通")
@@ -370,9 +366,9 @@ enum Strings {
         func with(_ text: String, _ detail: String) -> String { detail.isEmpty ? text : text + " " + detail }
         switch error {
         case .missingKey:
-            return chatNoKey
+            return aiNoKey
         case .noProvider, .notDeclared:
-            return chatNoService
+            return aiNoService
         case .unreadableKey:
             return keyUnreadable
         case .rejectedKey:

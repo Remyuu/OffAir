@@ -44,17 +44,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let ai: AIService
     private let toolCommands = ToolCommandMenu()
     private var updates: AppUpdates?
-    private lazy var regionShortcut = RegionShortcut { [weak self] in self?.pickArea() }
-    private var shortcutConflict = false
+    private lazy var captureShortcuts = CaptureShortcuts { [weak self] in self?.capture($0) }
     private(set) var workspace: Workspace?
     private weak var fileMenu: NSMenu?
     private let catalog: PluginCatalog
 
-    /// The shortcuts for opening tools in the main window. They belong to the app, not to the tools, so that two tools cannot ask for the same one.
+    /// The shortcuts for opening tools. They belong to the app, not to the tools, so that two tools cannot ask for the same one.
     private static let toolShortcuts: [String: (key: String, modifiers: NSEvent.ModifierFlags)] = [
         "note": ("n", .command),
         "web": ("n", [.command, .shift]),
-        "chat": ("n", [.command, .option]),
         "solve": ("n", [.command, .control]),
     ]
 
@@ -76,14 +74,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let identifier = Strings.bundleInfo(executable: Bundle.main.executableURL)?["CFBundleIdentifier"] as? String
             models.addAPIProviders(secrets: KeychainStore(service: identifier ?? "io.github.remyuu.offair"))
         }
-        catalog.launch = { [weak self] id in self?.showWorkspace(.tool(id)) }
-        catalog.launchTask = { [weak self] task in
+        catalog.launch = { [weak self] destination, placement in
             guard let self else { return }
-            guard !self.registry.disabled.contains("solve") else {
+            if case .template = destination, self.registry.disabled.contains("solve") {
                 self.catalog.notice = Strings.tr("Enable AI Workbench first.", "请先启用 AI 工作台。", "AI ワークスペースを有効にしてください。")
                 return
             }
-            self.showWorkspace(.template(task.id))
+            if placement == .island { self.showPreferred(destination) }
+            else { self.showWorkspace(destination) }
         }
         catalog.changed = { [weak self] in self?.refreshPlugins() }
         models.showSettings = { [weak self] in self?.showAISettings() }
@@ -101,9 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 updates = AppUpdates { [weak island] available in island?.setUpdateAvailable(available) }
                 updates?.start()
             }
-            if !registry.disabled.contains("solve") && UserDefaults.standard.bool(forKey: "regionShortcut") {
-                shortcutConflict = !regionShortcut.enable()
-            }
+            if registry.available.contains(where: { $0.manifest.id == "solve" }) { captureShortcuts.restore() }
             // The app has no Dock icon and no menu bar. Opening the island for a moment shows where it lives.
             let key = "introductionShown"
             if UserDefaults.standard.bool(forKey: key) {
@@ -136,7 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func openIsland(isProtected: Bool = true) -> IslandController {
         if let island { return island }
         let created = IslandController(isProtected: isProtected, registry: registry, ai: ai)
-        created.openStore = { [weak self] in self?.showStore() }
+        created.catalog = catalog
+        created.openStore = { [weak self] in self?.showWorkspace(.store) }
         created.openWorkspace = { [weak self] id in self?.showWorkspace(.tool(id)) }
         created.menuProvider = { [weak self] island in self?.commandMenu(for: island) ?? NSMenu() }
         created.onClose = { [weak self, weak created] in
@@ -173,8 +170,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return adopt(created.pane)
     }
 
-    @discardableResult
-    func showAISettings() -> PaneController { showWorkspace(.settings) }
+    /// Commands prefer the island. The window tab and standalone commands opt into larger surfaces.
+    func showPreferred(_ destination: Workspace.Destination) {
+        if case .tool(let id) = destination, registry.tool(id: id)?.manifest.surface == .windowOnly {
+            showWorkspace(destination)
+        } else if let island {
+            island.showPage(destination)
+            island.peek(for: 4)
+            island.focusContent()
+        } else {
+            showWorkspace(destination)
+        }
+    }
+
+    func showAISettings() { showPreferred(.settings) }
 
     /// Takes a new window into the app's care and shows it.
     private func adopt(_ pane: PaneController) -> PaneController {
@@ -215,7 +224,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func openTool(_ sender: NSMenuItem) {
         guard let id = sender.identifier?.rawValue else { return }
-        showWorkspace(.tool(id))
+        if sender.representedObject is PaneController { showWorkspace(.tool(id)) }
+        else { showPreferred(.tool(id)) }
     }
 
     /// Only an explicit request for an independent copy creates another window.
@@ -288,7 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func openReleases() { NSWorkspace.shared.open(Strings.projectURL.appendingPathComponent("releases")) }
 
-    @objc private func showStore() { showWorkspace(.store) }
+    @objc private func showStore() { showPreferred(.store) }
 
     private func refreshPlugins() {
         island?.refreshTools()
@@ -300,8 +310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             fileMenu.addItem(item(Strings.closeWindow, #selector(closeCurrent(_:)), "w", mine: true))
         }
         if registry.disabled.contains("solve") {
-            regionShortcut.disable()
-            UserDefaults.standard.set(false, forKey: "regionShortcut")
+            captureShortcuts.disable()
         }
         for pane in panes {
             pane.setEnabled(!registry.disabled.contains(pane.manifest.id))
@@ -310,31 +319,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func openAISettings() { showAISettings() }
 
-    private func pickArea() {
-        guard let island, NSApp.modalWindow == nil else { return }
+    func capture(_ mode: CaptureMode) {
+        guard let island, NSApp.modalWindow == nil, !registry.disabled.contains("solve") else { return }
         if let pane = panes.first(where: { $0.pane.window.isKeyWindow }),
            let workbench = pane.currentTool as? SolveTool {
-            workbench.captureRegion()
+            workbench.capture(mode)
             return
         }
+        // Restore an explicitly hidden app without taking focus from the question.
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         island.showTool("solve")
         island.peek(for: 6)
-        (island.currentTool as? SolveTool)?.captureRegion()
+        (island.currentTool as? SolveTool)?.capture(mode)
     }
 
-    @objc private func toggleRegionShortcut() {
-        if regionShortcut.isEnabled { regionShortcut.disable() }
-        else { shortcutConflict = !regionShortcut.enable() }
-        UserDefaults.standard.set(regionShortcut.isEnabled, forKey: "regionShortcut")
-        if shortcutConflict { NSSound.beep() }
+    @objc func showCaptureShortcuts(_ sender: NSView) {
+        guard island != nil, !registry.disabled.contains("solve") else { return }
+        sender.choiceHost?.present(captureShortcuts.menu(), layout: .shortcuts)
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let chosen = surface(for: item)
         switch item.action {
-        case #selector(toggleRegionShortcut):
-            item.state = regionShortcut.isEnabled ? .on : .off
-            return true
         case #selector(toggleProtection(_:)):
             item.state = chosen?.pane.isProtected == true ? .on : .off
             return chosen != nil
@@ -356,7 +362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Menus
 
-    /// Keyboard commands and the compact tool submenu both route to the main window.
+    /// Explicit window commands keep their placement when called from a standalone window.
     private func workspaceItems() -> [NSMenuItem] {
         registry.available.map { tool in
             let manifest = tool.manifest
@@ -408,7 +414,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if host?.openWorkspace != nil {
             menu.addItem(command(Strings.workspace + "…", "macwindow", #selector(chooseWindowTool(_:))))
         } else if let pane = surface as? PaneController, pane !== workspace?.pane {
-            group(Strings.workspace, "macwindow", workspaceItems())
+            let entries = workspaceItems()
+            for item in entries { item.representedObject = pane }
+            group(Strings.workspace, "macwindow", entries)
         }
 
         var options = [
@@ -426,9 +434,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         if let host {
             options.append(.separator())
-            if #available(macOS 14.0, *) { options.append(.sectionHeader(title: Strings.size)) }
+
             for (size, title) in [(IslandController.Size.small, Strings.sizeSmall), (.medium, Strings.sizeMedium), (.large, Strings.sizeLarge)] {
-                let entry = item(title, #selector(chooseSize(_:)), mine: true)
+                let entry = item(Strings.size + " · " + title, #selector(chooseSize(_:)), mine: true)
                 entry.identifier = NSUserInterfaceItemIdentifier(size.rawValue)
                 options.append(entry)
             }
@@ -438,8 +446,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         if island != nil && registry.available.contains(where: { $0.manifest.id == "solve" }) {
-            let label = Strings.taskShortcut + (shortcutConflict ? " · " + Strings.taskConflict : "")
-            options.append(command(label, "keyboard", #selector(toggleRegionShortcut)))
+            let shortcuts = NSMenuItem(title: Strings.taskShortcut, action: nil, keyEquivalent: "")
+            shortcuts.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: nil)
+            shortcuts.submenu = captureShortcuts.menu()
+            options.append(shortcuts)
         }
         group(host == nil ? Strings.windowOptions : Strings.islandOptions, "slider.horizontal.3", options)
 

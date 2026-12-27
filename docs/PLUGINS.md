@@ -1,11 +1,11 @@
-# Plugins in OffAir 0.7
+# Plugins in OffAir
 
-Open **Plugin Store** from the island menu or press ⇧⌘P with OffAir focused. The catalog lives on this Mac and works without a marketplace account.
+Open **Plugin Store** from the island tool grid or press ⇧⌘P with OffAir focused. The catalog lives on this Mac and works without a marketplace account.
 
-Click a card with an arrow to open it in the main window. The back arrow returns to the store. **Manage** shows switches for optional tools and removal buttons for installed templates. Choose **Done** to return to the launcher.
+Click a card with an arrow to open it in the same island or window as the store. The back arrow returns to the store. **Manage** shows switches for optional tools and removal buttons for installed templates. Choose **Done** to return to the launcher.
 
 - **Built-in tools** are Swift classes registered by the host. Disabling an optional tool stops active listening or batch processing, removes its launch commands and suspends its existing windows. Re-enable it to return to those windows. Notes and web pages remain available to the command line.
-- **AI templates** run inside AI Workbench. Choose Install on a suggested template, then click its card. Each template keeps its own queue until you remove the template or close the main window.
+- **AI templates** run inside AI Workbench. Choose Install on a suggested template, then click its card. Each template keeps its own queue until you remove the template or close its host.
 - **Local imports** use the same template format. Try [checklist.json](plugins/checklist.json) with Import JSON. The store accepts a UTF-8 object up to 32 KiB. Choose a new ID when the current one is taken.
 
 | Field | Meaning |

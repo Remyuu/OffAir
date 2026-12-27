@@ -2,14 +2,26 @@ import AppKit
 import OffAirKit
 import ScreenCaptureKit
 
-/// A temporary protected overlay on each screen. Nothing is read until the drag is complete.
+/// Both paths take one shot and exclude this app. Only area selection uses overlays.
 @MainActor
 final class RegionPicker: ScreenRegionSource {
     private var panels: [SelectionPanel] = []
     private var work: Task<Void, Never>?
     private var callback: ((Result<CGImage, RegionError>) -> Void)?
 
+    func captureDisplay(_ completion: @escaping (Result<CGImage, RegionError>) -> Void) {
+        // Resolve the display before the permission prompt can move the pointer.
+        let point = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(point) }
+        guard let screen else { completion(.failure(.capture)); return }
+        begin(display: screen, completion)
+    }
+
     func select(_ completion: @escaping (Result<CGImage, RegionError>) -> Void) {
+        begin(display: nil, completion)
+    }
+
+    private func begin(display: NSScreen?, _ completion: @escaping (Result<CGImage, RegionError>) -> Void) {
         cancel()
         guard #available(macOS 14, *) else { completion(.failure(.unavailable)); return }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
@@ -17,6 +29,10 @@ final class RegionPicker: ScreenRegionSource {
             return
         }
         callback = completion
+        if let display {
+            capture(nil, on: display)
+            return
+        }
         for screen in NSScreen.screens {
             let panel = SelectionPanel(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                        backing: .buffered, defer: false)
@@ -33,11 +49,11 @@ final class RegionPicker: ScreenRegionSource {
             panel.cancelSelection = { [weak self] in self?.cancel() }
             selection.picked = { [weak self] rect in
                 guard let self else { return }
-                guard let rect, let id = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else {
+                guard let rect else {
                     self.cancel()
                     return
                 }
-                self.capture(rect, displayID: id, scale: screen.backingScaleFactor)
+                self.capture(rect, on: screen)
             }
             panel.contentView = selection
             panels.append(panel)
@@ -68,15 +84,25 @@ final class RegionPicker: ScreenRegionSource {
     }
 
     @available(macOS 14, *)
-    private func capture(_ rect: CGRect, displayID: CGDirectDisplayID, scale: CGFloat) {
+    private func capture(_ selection: CGRect?, on screen: NSScreen) {
+        guard let displayID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value else {
+            finish(.failure(.capture))
+            return
+        }
+        let scale = screen.backingScaleFactor
         work?.cancel()
         closePanels()
         work = Task { [weak self] in
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 guard !Task.isCancelled else { return }
-                guard let display = content.displays.first(where: { $0.displayID == displayID }),
-                      CGRect(x: 0, y: 0, width: display.width, height: display.height).contains(rect) else {
+                guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                    self?.finish(.failure(.capture))
+                    return
+                }
+                let bounds = CGRect(x: 0, y: 0, width: display.width, height: display.height)
+                let rect = selection ?? bounds
+                guard !rect.isEmpty, bounds.contains(rect) else {
                     self?.finish(.failure(.capture))
                     return
                 }

@@ -41,6 +41,20 @@ final class SolveDropView: NSView {
     }
 }
 
+/// Limit Delete to the focused list so the instructions field keeps normal editing behavior.
+final class SolveTable: NSTableView {
+    var deleteSelection: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        if (event.keyCode == 51 || event.keyCode == 117),
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if !event.isARepeat { deleteSelection?() }
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
 /// The queue keeps the number and state visible even if a question is very long.
 private final class SolveCell: NSTableCellView {
     let number = NSTextField(labelWithString: "")
@@ -147,12 +161,17 @@ extension SolveTool: NSTableViewDataSource, NSTableViewDelegate {
         modeControl.isBordered = false
         modeControl.focusRingType = .none
         copyButton.configure("doc.on.doc", style: .quiet, iconOnly: true)
-        clearButton.configure("trash", style: .quiet, iconOnly: true)
-        removeButton.configure("minus.circle", style: .quiet, iconOnly: true)
+        clearButton.configure("", style: .quiet)
+        if isCompact { removeButton.title = Strings.taskDelete }
+        removeButton.configure("trash", style: .quiet, iconOnly: true)
+        removeButton.toolTip = isCompact ? Strings.taskDelete : Strings.batchRemove + "  ⌫"
         redoButton.configure("arrow.clockwise", style: .quiet, iconOnly: true)
         optionButton.configure("slider.horizontal.3", style: .quiet, iconOnly: true)
         pageButton.configure("photo.stack")
-        regionButton.configure("viewfinder", style: isCompact ? .quiet : .primary, iconOnly: isCompact)
+        regionButton.configure("viewfinder", style: isCompact ? .quiet : .secondary, iconOnly: isCompact)
+        regionButton.toolTip = Strings.taskRegion + "  ⇧⌘1"
+        displayButton.configure("display", style: isCompact ? .quiet : .primary, iconOnly: isCompact)
+        displayButton.toolTip = Strings.taskDisplayHint
         pasteButton.configure("doc.on.clipboard", style: isCompact ? .quiet : .secondary, iconOnly: isCompact)
         chooseButton.configure("folder")
         cameraButton.configure("camera", style: .secondary, iconOnly: true)
@@ -160,7 +179,10 @@ extension SolveTool: NSTableViewDataSource, NSTableViewDelegate {
         copyAllButton.configure("doc.on.doc", style: .quiet)
         exportButton.configure("square.and.arrow.up", style: .quiet)
         groupButton.configure("square.stack")
-        hintButton.configure("viewfinder", style: .primary)
+        hintButton.configure("viewfinder")
+        screenHint.configure("display", style: .primary)
+        queueButton.controlSize = .small
+        queueButton.configure("chevron.down", style: .secondary)
         if isCompact { buildCompact(in: root, card: card) } else { buildWindow(in: root, card: card) }
         updateControls()
         return root
@@ -197,16 +219,19 @@ extension SolveTool: NSTableViewDataSource, NSTableViewDelegate {
         title.font = .systemFont(ofSize: 16, weight: .semibold)
         title.textColor = .white
         destinationLabel.font = .systemFont(ofSize: 11.5)
-        let identity = NSStackView(views: [title, destinationLabel])
+        let identity = NSStackView(views: [title, destinationLabel, modelControl])
         identity.orientation = .vertical
         identity.alignment = .leading
         identity.spacing = 2
         identity.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let header = row([mark, identity, settingsButton, spacer(), regionButton, chooseButton, pasteButton, cameraButton, takePhotoButton])
+        let header = row([mark, identity, settingsButton, spacer(), shortcutButton, regionButton, displayButton,
+                          chooseButton, pasteButton, cameraButton, takePhotoButton])
+        header.spacing = 6
         let queue = NSTextField(labelWithString: Strings.batchQueue)
         queue.font = .systemFont(ofSize: 13, weight: .semibold)
         queue.textColor = WorkbenchStyle.secondary
         let queueHeader = row([queue, spacer(), removeButton, clearButton])
+        queueHeader.spacing = 2
         let list = NSScrollView()
         list.hasVerticalScroller = true
         list.autohidesScrollers = true
@@ -305,15 +330,15 @@ extension SolveTool: NSTableViewDataSource, NSTableViewDelegate {
     }
 
     private func buildCompact(in root: NSView, card: NSView) {
-        for button in [pasteButton, regionButton, solveButton, autoButton, modeControl, optionButton] as [NSControl] {
+        for button in [pasteButton, regionButton, displayButton, solveButton, autoButton, modeControl, optionButton] as [NSControl] {
             button.controlSize = .small
         }
         noteField.controlSize = .small
         noteField.font = .systemFont(ofSize: 12)
-        let header = row([resultTitle, loading, spacer(), modeControl, copyButton, optionButton])
+        let header = row([resultTitle, modelControl, loading, spacer(), modeControl, copyButton, removeButton, shortcutButton, optionButton])
         header.spacing = 4
         let line = rule()
-        let bottom = row([thumb, sourceLabel, spacer(), previousButton, answerLabel, nextButton, regionButton, pasteButton, solveButton])
+        let bottom = row([thumb, sourceLabel, spacer(), previousButton, queueButton, nextButton, regionButton, displayButton, pasteButton, solveButton])
         bottom.spacing = 4
         sourceLabel.font = .systemFont(ofSize: 11)
         answerLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
@@ -329,11 +354,13 @@ extension SolveTool: NSTableViewDataSource, NSTableViewDelegate {
         optionsHeight = options.heightAnchor.constraint(equalToConstant: options.isHidden ? 0 : 30)
         optionsHeight?.isActive = true
         feedback.font = .systemFont(ofSize: 11)
-        place([header, line, bottom, scroll, imageView, hintButton, feedback], in: card)
+        let hints = row([hintButton, screenHint])
+        let status = row([feedback, spacer(), answerLabel])
+        place([header, line, bottom, scroll, imageView, hints, status], in: card)
         place([options], in: root)
         horizontal([card], in: root, padding: 8)
         horizontal([options], in: root, padding: 17)
-        horizontal([header, line, bottom, feedback], in: card, padding: 13)
+        horizontal([header, line, bottom, status], in: card, padding: 13)
         horizontal([scroll, imageView], in: card, padding: 9)
         NSLayoutConstraint.activate([
             card.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
@@ -342,13 +369,13 @@ extension SolveTool: NSTableViewDataSource, NSTableViewDelegate {
             header.topAnchor.constraint(equalTo: card.topAnchor, constant: 7),
             header.heightAnchor.constraint(equalToConstant: 25),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 2),
-            scroll.bottomAnchor.constraint(equalTo: feedback.topAnchor),
-            hintButton.centerXAnchor.constraint(equalTo: card.centerXAnchor),
-            hintButton.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
+            scroll.bottomAnchor.constraint(equalTo: status.topAnchor),
+            hints.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+            hints.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             imageView.topAnchor.constraint(equalTo: scroll.topAnchor),
             imageView.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
-            feedback.heightAnchor.constraint(equalToConstant: 14),
-            feedback.bottomAnchor.constraint(equalTo: line.topAnchor, constant: -2),
+            status.heightAnchor.constraint(equalToConstant: 14),
+            status.bottomAnchor.constraint(equalTo: line.topAnchor, constant: -2),
             line.bottomAnchor.constraint(equalTo: bottom.topAnchor, constant: -5),
             bottom.heightAnchor.constraint(equalToConstant: 26),
             bottom.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
