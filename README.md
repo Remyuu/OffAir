@@ -6,7 +6,7 @@ Keep your speaker notes, a web page or a live translation at the top of your Mac
 
 OffAir asks macOS to exclude its windows from screen sharing. **Some recorders still capture them.** Before a presentation, try a sample note and check the view on a second device. See [screen sharing tests and limits](#screen-sharing-tests-and-limits).
 
-![The island folded around the camera housing and expanded to show a note](docs/images/island.png)
+![OffAir 0.8.0 showing speaker notes and the island tool picker](docs/images/island.png)
 
 [Install](#install) · [Automatic updates](#automatic-updates) · [Shortcuts](#shortcuts) · [AI tools](#ai-tools) · [Command line](#the-command-line) · [Swift libraries](#the-library)
 
@@ -24,6 +24,8 @@ Starting with 0.8.0, the standard Apple silicon app checks GitHub daily by defau
 
 Open **⋯ More → Help** on the island. Update checks send no notes, images or model credentials.
 
+<img src="docs/images/updates.png" width="450" alt="More and Help menus with automatic checks and installation on quit enabled">
+
 | Menu item | What it does |
 |---|---|
 | Check for Updates… | Check now or review a pending update. A download arrow replaces ⋯ when an update needs your attention. |
@@ -36,7 +38,7 @@ Intel builds and builds with a custom name, icon or bundle identifier link to Gi
 
 Click the **grid** to pick a tool. The checkmark shows the current tool. Choose **Main Window** before picking a tool for more room. A note in the island and a note in the main window have separate contents.
 
-![Tool picker with the island and main window destinations](docs/images/island-tools.png)
+![The folded island and the tool picker with Main Window selected](docs/images/island-tools.png)
 
 - **Reading and typing.** Hovering leaves the keyboard with your current app. Click in the text to type. Press Esc or click elsewhere to hand the keyboard back. Pin the island to keep it open.
 - **Switching pages.** Use the back arrow to return. Switching pages preserves notes and queues, stops capture and batch work on the previous page, and restores sharing protection. Save or export your work before closing the main window, which clears temporary content across its pages.
@@ -57,7 +59,7 @@ These shortcuts apply when OffAir has the keyboard.
 
 ## AI tools
 
-Open **⋯ → AI Settings…**, paste your OpenAI API key and press Return to save it in the login keychain. Chat, AI Workbench and both speech tools share one GPT model. Version 0.8.0 lists 15 model options and defaults to GPT-6.3 Astra. **Check key and models** dims choices missing from your account’s model list. You choose whether to switch.
+Open **⋯ → [AI Settings…](docs/images/settings.png)**, paste your OpenAI API key and press Return to save it in the login keychain. Chat, AI Workbench and both speech tools share one GPT model. Version 0.8.0 lists 15 model options and defaults to GPT-6.3 Astra. **Check key and models** dims choices missing from your account’s model list. You choose whether to switch.
 
 **What leaves your Mac.** The app sends requests directly to OpenAI. They can include conversation history, text, images, PDF pages rendered as images, transcribed speech and any instructions you add. Screen sharing protection does not limit these requests. API charges may apply. [Data handling and model settings](docs/AI.md)
 
@@ -70,13 +72,19 @@ Open **⋯ → AI Settings…**, paste your OpenAI API key and press Return to s
 
 ![AI Workbench showing a batch of questions and simulated answers](docs/images/solve.png)
 
+[See the compact island view](docs/images/workbench-island.png)
+
 ### Speech, usage and plugins
 
 - **Live Translation and Interview Assistant** can listen to your microphone or system audio. They require on-device speech recognition for the chosen language and the relevant macOS permissions. The model receives transcripts and optional context. Stop listening with Stop, by switching tools or by closing the window.
 - **Token Usage** tracks model calls from this installation. Set prices per million tokens in the gear menu for cost estimates. Missing usage or pricing can leave estimates unavailable.
 - **Plugin Store** lets you open tools, manage optional tools and install task templates. Try the [sample JSON template](docs/plugins/checklist.json). Templates contain instructions and run in AI Workbench. Read the instructions before importing. [Template format](docs/PLUGINS.md)
 
-[Plugin Store](docs/images/store-zh.png) · [Live Translation](docs/images/voice-zh.png) · [Token Usage](docs/images/usage-zh.png) — Chinese interface previews with simulated data.
+| Plugin Store | Live Translation |
+|---|---|
+| ![Seven built-in tools and three templates in the main window](docs/images/store.png) | ![Chinese speech translated into English at an astronomy club meeting](docs/images/voice.png) |
+
+[View the Token Usage dashboard](docs/images/usage.png). Screenshots use native OffAir 0.8.0 views with simulated answers, speech transcripts and usage data.
 
 ## Screen sharing tests and limits
 
