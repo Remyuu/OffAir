@@ -47,6 +47,18 @@ OffAir 只依赖一个系统设置：`NSWindow.sharingType = .none`，并且向�
 
 ## 在你的 Mac 上试一试
 
+**[下载最新版本](https://github.com/Remyuu/OffAir/releases/latest)** 适用于 Apple 芯片和 macOS 13 或更高版本。下载名称以 `-arm64.zip` 结尾的压缩包，解压后把 OffAir.app 放入“应用程序”。0.8.0 以前的版本需要手动升级一次。发布包采用临时签名，未经 Apple 公证，macOS 可能会阻止首次打开。也可以按下方步骤从源码构建。
+
+### 自动更新
+
+从 0.8.0 起，标准版应用默认每天通过 Sparkle 向 GitHub 检查一次更新，在后台下载并验证签名，并在退出应用时安装。需要授权时会提示你。收起岛或关闭工作台不会退出应用。
+
+打开岛上的 **更多 → 帮助**，可以立即检查更新、关闭自动检查，或只关闭“退出时自动安装更新”。有更新需要确认时，更多按钮会变成下载箭头。自动检查不会发送笔记、图像或模型密钥。更新清单和压缩包分别签名，详见[发布流程](docs/RELEASING.md)。
+
+自定名称、图标或应用标识符的构建以及 Intel 构建只提供 GitHub 版本链接。`offair show`、`doctor` 和两个 Swift 库不启动更新服务。
+
+### 从源码构建
+
 ```bash
 git clone https://github.com/Remyuu/OffAir.git
 cd OffAir
@@ -163,7 +175,7 @@ echo "launch codes" | offair show --json --fail-closed -
 添加依赖：
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.6.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.8.0")
 ```
 
 **隐藏一个已有的窗口。** 在窗口显示之前调用一次。

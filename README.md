@@ -47,6 +47,18 @@ The full list of what was tested, how, and what was not is in [docs/TESTED.md](d
 
 ## Try it on your Mac
 
+**[Download the latest release](https://github.com/Remyuu/OffAir/releases/latest)** for Apple silicon and macOS 13 or later. Unzip the `-arm64.zip` asset and put OffAir.app in Applications. If you have a version older than 0.8.0, upgrade manually once. The build is signed ad hoc and has no Apple notarization. macOS may block the first launch. You can also build from source below.
+
+### Automatic updates
+
+Starting in 0.8.0, the standard app uses Sparkle to check GitHub daily by default. It downloads updates in the background and installs them when you quit, asking for authorization if needed. Folding the island or closing the workspace leaves the app running.
+
+Under **More → Help** you can check now, turn off automatic checks, or turn off just **Install Updates on Quit**. A download arrow replaces the More icon when an update needs attention. Checks send no notes, pictures or model credentials. The feed and archive have separate signatures. See the [release procedure](docs/RELEASING.md).
+
+Builds with a custom name, icon or bundle identifier and Intel builds link to GitHub releases instead. The two Swift libraries, `offair show` and `doctor` do not start the updater.
+
+### Build from source
+
 ```bash
 git clone https://github.com/Remyuu/OffAir.git
 cd OffAir
@@ -163,7 +175,7 @@ A new `status` line is printed whenever the verified state changes. `--fail-clos
 Add the package:
 
 ```swift
-.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.6.0")
+.package(url: "https://github.com/Remyuu/OffAir.git", from: "0.8.0")
 ```
 
 **Hide a window you already have.** Call this once, before the window is shown.

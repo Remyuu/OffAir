@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The models the tools may ask.
     let ai: AIService
     private let toolCommands = ToolCommandMenu()
+    private var updates: AppUpdates?
     private lazy var regionShortcut = RegionShortcut { [weak self] in self?.pickArea() }
     private var shortcutConflict = false
     private(set) var workspace: Workspace?
@@ -96,6 +97,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             session.start(in: self)
         } else {
             let island = openIsland()
+            if AppUpdates.isSupported(Bundle.main.infoDictionary) {
+                updates = AppUpdates { [weak island] available in island?.setUpdateAvailable(available) }
+                updates?.start()
+            }
             if !registry.disabled.contains("solve") && UserDefaults.standard.bool(forKey: "regionShortcut") {
                 shortcutConflict = !regionShortcut.enable()
             }
@@ -281,6 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func openHelp() { NSWorkspace.shared.open(PaneController.helpURL) }
 
+    @objc private func openReleases() { NSWorkspace.shared.open(Strings.projectURL.appendingPathComponent("releases")) }
+
     @objc private func showStore() { showWorkspace(.store) }
 
     private func refreshPlugins() {
@@ -442,7 +449,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             menu.addItem(command(Strings.aiSettings, "gearshape", #selector(openAISettings), ","))
         }
         menu.addItem(.separator())
-        group(Strings.help, "questionmark.circle", [
+        let updateItems = updates?.menuItems() ?? [command(Strings.releases, "arrow.up.right", #selector(openReleases))]
+        group(Strings.help, "questionmark.circle", updateItems + [
+            .separator(),
             command(Strings.helpOnline, "safari", #selector(openHelp)),
             command(Strings.about, "info.circle", #selector(showAbout)),
         ])

@@ -168,3 +168,11 @@ The app tests use an in-memory key store and a simulated OpenAI endpoint. They s
 The updated test list contained 84 tests. Some uninterrupted runs ended without a completion summary. Four serial groups covered the full list in English, Simplified Chinese and Japanese. Each language had 81 passes and the same three opt-in tests skipped for the real pointer, keyboard and login keychain.
 
 Transparent AppKit windows exercised both picker destinations, the compact command menu and the back button’s navigation logic. Tests checked that browsing tools leaves the island’s keyboard ownership unchanged, that page switches reuse the window, and that notes, web navigation controls and separate template queues survive a round trip. Another check turned off protection before switching to settings and verified that protection was restored. Screenshots were rendered from test views. No real microphone, camera or keyboard input was needed.
+
+## 0.8.0 updates
+
+On Apple silicon with macOS 27.2.1, the release ZIP was unpacked and checked with codesign, `--version` and `doctor --json`. A custom-name build had no feed URL. The pinned Sparkle tools verified the published-format appcast and ZIP signatures and rejected separately modified copies of both.
+
+An isolated test app used a separate bundle identifier, a disposable signing key and a loopback server. The updater reported automatic checks and downloads enabled with an 86,400-second interval. Starting a background check from a simulated 0.7.9 downloaded and extracted the test build. After the test app quit, its replacement passed code signature verification and reported 0.8.0. This exercises the install path without waiting a day or replacing a running user copy. It does not test first-launch Gatekeeper approval on another Mac.
+
+The test list contained 86 tests. Counting unique completed tests across serial runs and smaller filtered retries, each of English, Simplified Chinese and Japanese had 83 passes. The same three opt-in checks for keyboard, real pointer and login keychain were skipped. Some runs ended early with a zero exit status, so the counts were checked by name against the test list.

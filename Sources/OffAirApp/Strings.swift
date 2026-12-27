@@ -86,6 +86,11 @@ enum Strings {
     static let zoom = tr("Zoom", "缩放", "拡大／縮小")
     static let help = tr("Help", "帮助", "ヘルプ")
     static let helpOnline = tr("OffAir on GitHub", "GitHub 上的 OffAir", "GitHub の OffAir")
+    static let releases = tr("View Releases on GitHub", "在 GitHub 查看版本", "GitHub でリリースを表示")
+    static let checkUpdates = tr("Check for Updates…", "检查更新…", "アップデートを確認…")
+    static let checkAutomatically = tr("Check Automatically", "自动检查更新", "自動でアップデートを確認")
+    static let installAutomatically = tr("Install Updates on Quit", "退出时自动安装更新", "終了時にアップデートを自動インストール")
+    static let updateAvailable = tr("Update Available…", "有新版本…", "アップデートがあります…")
 
     // Status pill
     static let pillHidden = tr("Hidden from sharing", "共享中不可见", "共有に映りません")

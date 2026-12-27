@@ -483,6 +483,7 @@ func islandOpensUnderTheRealPointer() throws {
     #expect(menu.item(withTitle: Strings.aiSettings)?.keyEquivalent == ",")
     #expect(menu.item(withTitle: PluginStoreTool.manifest.localizedName)?.keyEquivalent == "p")
     #expect(menu.item(withTitle: Strings.help)?.submenu?.item(withTitle: Strings.about) != nil)
+    #expect(menu.item(withTitle: Strings.help)?.submenu?.item(withTitle: Strings.releases) != nil)
     let new = try #require(menu.item(withTitle: Strings.workspace + "…"))
     #expect(NSApp.sendAction(try #require(new.action), to: new.target, from: new))
     settle(0.15)

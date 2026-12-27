@@ -3,6 +3,7 @@
 #
 #   scripts/make-app.sh            build and bundle
 #   scripts/make-app.sh --install  also copy the app to /Applications and link the command
+#   scripts/make-app.sh --release  stage a distribution build separately in build/release/
 #
 # The name and the icon that the system shows for the app are yours to choose:
 #
@@ -34,10 +35,12 @@ ICON_SRC="${OFFAIR_ICON:-Resources/AppIcon.icns}"
 COMMAND_NAME="${OFFAIR_COMMAND:-offair}"
 
 INSTALL=""
+OUTPUT=build
 case "${1:-}" in
   "") ;;
   --install) INSTALL=1 ;;
-  *) echo "usage: scripts/make-app.sh [--install]" >&2; exit 2 ;;
+  --release) OUTPUT=build/release ;;
+  *) echo "usage: scripts/make-app.sh [--install | --release]" >&2; exit 2 ;;
 esac
 
 fail() { echo "make-app: $*" >&2; exit 1; }
@@ -153,15 +156,17 @@ fi
 
 # --- Build
 
-APP="build/$APP_NAME.app"
+APP="$OUTPUT/$APP_NAME.app"
 PLIST="$APP/Contents/Info.plist"
 
-swift build -c release --product offair
-BIN="$(swift build -c release --show-bin-path)/offair"
+swift build -c release --product offair -Xlinker -rpath -Xlinker '@executable_path/../Frameworks'
+BIN_DIR="$(swift build -c release --show-bin-path)"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/$APP_NAME"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
+cp "$BIN_DIR/offair" "$APP/Contents/MacOS/$APP_NAME"
+ditto "$BIN_DIR/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+cp .build/artifacts/sparkle/Sparkle/LICENSE "$APP/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$ICON_SRC" "$APP/Contents/Resources/AppIcon.icns"
 # Empty language folders tell macOS which languages the app speaks, so system dialogs follow along.
 for lang in en zh-Hans ja; do mkdir -p "$APP/Contents/Resources/$lang.lproj"; done
@@ -196,7 +201,19 @@ for key in CFBundleName CFBundleDisplayName CFBundleExecutable; do
   plutil -insert "$key" -string "$APP_NAME" "$PLIST"
 done
 
+# Never replace a custom build with a stock download. Published updates are for Apple silicon.
+shopt -u nocasematch
+if [[ "$APP_NAME" == "$PROJECT_NAME" && "$BUNDLE_ID" == "$PROJECT_ID" && -z "${OFFAIR_ICON:-}" && "$(uname -m)" == arm64 ]]; then
+  plutil -insert SUFeedURL -string 'https://github.com/Remyuu/OffAir/releases/latest/download/appcast.xml' "$PLIST"
+  plutil -insert SUPublicEDKey -string "$(cat Resources/UpdateKey.pub)" "$PLIST"
+  plutil -insert SUScheduledCheckInterval -integer 86400 "$PLIST"
+  for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUVerifyUpdateBeforeExtraction SURequireSignedFeed; do
+    plutil -insert "$key" -bool YES "$PLIST"
+  done
+fi
+
 codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
+codesign --verify --deep --strict "$APP"
 echo "built $APP ($VERSION)"
 
 if [[ -n "$INSTALL" ]]; then

@@ -959,6 +959,12 @@ final class IslandController: NSObject, ContentSurface, IslandPanelDelegate {
 
     // MARK: Menu
 
+    func setUpdateAvailable(_ available: Bool) {
+        moreButton.symbolName = available ? "arrow.down.circle.fill" : "ellipsis"
+        moreButton.toolTip = available ? Strings.updateAvailable + " · " + Strings.help : Strings.tipMore
+        moreButton.setAccessibilityLabel(moreButton.toolTip)
+    }
+
     @objc private func showMenu() {
         closePalette()
         guard let menu = menuProvider?(self) else { return }
