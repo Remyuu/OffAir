@@ -2,48 +2,27 @@ import AppKit
 import OffAir
 import OffAirKit
 
-/// Where the user enters the keys of the services and chooses which one the tools ask.
-///
-/// It is shown like a tool, in a window that is hidden from screen sharing: a key that is pasted in
-/// while the screen is shared is not seen by the audience. It is not in the registry, so the island
-/// does not list it. The app opens it from its menu.
+/// The app's protected settings window. All AI tools share the same OpenAI key and GPT model.
 @MainActor
-final class SettingsTool: NSObject, OffAirTool, NSComboBoxDelegate {
+final class SettingsTool: NSObject, OffAirTool {
     static let manifest = ToolManifest(
         id: "settings",
         name: ["en": "AI Settings", "zh-Hans": "AI 设置", "ja": "AI 設定"],
         symbol: "gearshape",
-        window: ToolManifest.WindowLayout(defaultSize: NSSize(width: 500, height: 470), minimumSize: NSSize(width: 460, height: 440)))
+        window: ToolManifest.WindowLayout(defaultSize: NSSize(width: 490, height: 340), minimumSize: NSSize(width: 450, height: 330)))
 
-    /// What the settings know about a service that is reached with a key.
-    private struct KeyedService {
-        let id: String
-        let account: String
-        let defaultModel: String
-        let models: [String]
-    }
+    let keyField = NSSecureTextField()
+    let state = NSTextField(labelWithString: "")
+    let save = NSButton(title: Strings.tr("Save", "保存", "保存"), target: nil, action: nil)
+    let remove = NSButton(title: Strings.removeKey, target: nil, action: nil)
+    let model = NSPopUpButton()
+    let check = NSButton(title: Strings.checkKey, target: nil, action: nil)
+    let result = NSTextField(wrappingLabelWithString: "")
 
-    private static let keyed = [
-        KeyedService(id: AnthropicProvider.providerID, account: AnthropicProvider.keyAccount,
-                     defaultModel: AnthropicProvider.defaultModel, models: AnthropicProvider.suggestedModels),
-        KeyedService(id: OpenAIProvider.providerID, account: OpenAIProvider.keyAccount,
-                     defaultModel: OpenAIProvider.defaultModel, models: OpenAIProvider.suggestedModels),
-    ]
-
-    /// The controls of one service.
-    @MainActor
-    final class Section {
-        let keyField = NSSecureTextField()
-        let state = NSTextField(labelWithString: "")
-        let remove = NSButton(title: Strings.removeKey, target: nil, action: nil)
-        let model = NSComboBox()
-        let check = NSButton(title: Strings.checkKey, target: nil, action: nil)
-        let result = NSTextField(wrappingLabelWithString: "")
-    }
-
-    let chooser = NSPopUpButton()
-    private(set) var sections: [String: Section] = [:]
     private let service: AIService
+    private var provider: OpenAIProvider? { service.provider(id: OpenAIProvider.providerID) as? OpenAIProvider }
+    private var pending: Task<Void, Never>?
+    private var listed: [String]?
 
     convenience init(context: ToolContext) {
         self.init(context: context, service: .shared)
@@ -54,213 +33,211 @@ final class SettingsTool: NSObject, OffAirTool, NSComboBoxDelegate {
         super.init()
     }
 
-    private var services: [KeyedService] {
-        SettingsTool.keyed.filter { service.provider(id: $0.id) != nil }
-    }
-
-    // MARK: View
-
     func makeView() -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
-        stack.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
-
-        for provider in service.providers {
-            chooser.addItem(withTitle: provider.name)
-            chooser.lastItem?.identifier = NSUserInterfaceItemIdentifier(provider.id)
+        stack.spacing = 10
+        stack.edgeInsets = NSEdgeInsets(top: 18, left: 22, bottom: 18, right: 22)
+        func row(_ view: NSView) {
+            stack.addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -44).isActive = true
         }
-        chooser.target = self
-        chooser.action = #selector(chooseService)
-        if let current = service.current, let index = service.providers.firstIndex(where: { $0.id == current.id }) {
-            chooser.selectItem(at: index)
+        func heading(_ title: String, _ detail: NSTextField, buttons: [NSView] = []) -> NSView {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 14, weight: .semibold)
+            detail.textColor = .secondaryLabelColor
+            detail.font = .systemFont(ofSize: 12)
+            detail.lineBreakMode = .byTruncatingTail
+            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            return NSStackView(views: [label, NSView(), detail] + buttons)
         }
-        let choice = NSStackView(views: [label(Strings.toolsAsk), chooser])
-        choice.orientation = .horizontal
-        choice.spacing = 8
-        stack.addArrangedSubview(choice)
 
-        for known in services {
-            guard let provider = service.provider(id: known.id) else { continue }
-            let section = Section()
-            sections[known.id] = section
-            let identifier = NSUserInterfaceItemIdentifier(known.id)
+        keyField.placeholderString = Strings.keyPlaceholder
+        keyField.setAccessibilityLabel(Strings.keyLabel)
+        keyField.cell?.sendsActionOnEndEditing = false
+        keyField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        keyField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        keyField.target = self
+        keyField.action = #selector(saveKey)
+        for (button, action) in [(save, #selector(saveKey)), (remove, #selector(removeKey)), (check, #selector(checkKey))] {
+            button.target = self
+            button.action = action
+            button.bezelStyle = .rounded
+        }
+        remove.controlSize = .small
+        remove.isHidden = true
+        check.isEnabled = false
+        row(heading(Strings.keyLabel, state, buttons: [remove]))
+        let entry = NSStackView(views: [keyField, save])
+        row(entry)
+        stack.setCustomSpacing(18, after: entry)
 
-            section.keyField.placeholderString = Strings.keyPlaceholder
-            section.keyField.identifier = identifier
-            section.keyField.target = self
-            section.keyField.action = #selector(saveKey(_:))
-            section.keyField.cell?.sendsActionOnEndEditing = false
-            section.keyField.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
-            section.state.textColor = .secondaryLabelColor
-            section.state.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            for (button, action) in [(section.remove, #selector(removeKey(_:))), (section.check, #selector(checkKey(_:)))] {
-                button.identifier = identifier
-                button.target = self
-                button.action = action
-                button.controlSize = .small
-                button.bezelStyle = .rounded
+        let divider = NSBox()
+        divider.boxType = .separator
+        row(divider)
+        stack.setCustomSpacing(16, after: divider)
+
+        row(heading(Strings.modelLabel, NSTextField(labelWithString: Strings.modelScope)))
+        model.setAccessibilityLabel(Strings.modelLabel)
+        model.autoenablesItems = false
+        for group in OpenAIProvider.modelGroups {
+            if model.numberOfItems > 0 { model.menu?.addItem(.separator()) }
+            for id in group {
+                model.addItem(withTitle: Strings.modelTitle(id))
+                model.lastItem?.representedObject = id
+                model.lastItem?.toolTip = id
             }
-            section.model.identifier = identifier
-            section.model.addItems(withObjectValues: known.models)
-            section.model.stringValue = provider.model
-            section.model.placeholderString = known.defaultModel
-            section.model.completes = false
-            section.model.delegate = self
-            section.model.target = self
-            section.model.action = #selector(chooseModel(_:))
-            section.result.textColor = .secondaryLabelColor
-            section.result.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            section.result.preferredMaxLayoutWidth = 320
-
-            let title = NSTextField(labelWithString: provider.name)
-            title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
-            let stored = NSStackView(views: [section.state, section.remove])
-            stored.spacing = 8
-            let grid = NSGridView(views: [
-                [label(Strings.keyLabel), section.keyField],
-                [NSGridCell.emptyContentView, stored],
-                [label(Strings.modelLabel), section.model],
-                [NSGridCell.emptyContentView, section.check],
-                [NSGridCell.emptyContentView, section.result],
-            ])
-            grid.rowAlignment = .firstBaseline
-            grid.rowSpacing = 6
-            grid.columnSpacing = 8
-            grid.column(at: 0).xPlacement = .trailing
-
-            let box = NSStackView(views: [title, grid])
-            box.orientation = .vertical
-            box.alignment = .leading
-            box.spacing = 8
-            stack.addArrangedSubview(box)
         }
+        model.target = self
+        model.action = #selector(chooseModel)
+        model.isEnabled = provider != nil
+        if let selected = provider?.model { model.selectItem(at: model.indexOfItem(withRepresentedObject: selected)) }
+        row(model)
+
+        result.font = .systemFont(ofSize: 12)
+        result.textColor = .secondaryLabelColor
+        result.maximumNumberOfLines = 2
+        result.lineBreakMode = .byWordWrapping
+        result.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        result.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let verification = NSStackView(views: [check, result])
+        row(verification)
+        stack.setCustomSpacing(16, after: verification)
 
         let note = NSTextField(wrappingLabelWithString: Strings.settingsNote)
+        note.font = .systemFont(ofSize: 12)
         note.textColor = .secondaryLabelColor
-        note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        stack.addArrangedSubview(note)
-        note.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -40).isActive = true
+        row(note)
 
-        // The form keeps its size at the top of the window. What the window has beyond it stays empty.
+        // The same form fits both a compact settings window and the main window's settings page.
         let container = NSView()
+        let card = NSBox()
+        card.boxType = .custom
+        card.cornerRadius = 16
+        card.borderWidth = 1
+        card.borderColor = .separatorColor
+        card.fillColor = NSColor.white.withAlphaComponent(0.055)
+        card.translatesAutoresizingMaskIntoConstraints = false
         stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(card)
         container.addSubview(stack)
+        let preferredWidth = stack.widthAnchor.constraint(equalTo: container.widthAnchor, constant: -24)
+        preferredWidth.priority = .init(490)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor),
+            preferredWidth,
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 580),
+            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            card.topAnchor.constraint(equalTo: stack.topAnchor),
+            card.bottomAnchor.constraint(equalTo: stack.bottomAnchor),
+            card.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
         ])
         refresh()
         return container
     }
 
-    private func label(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.textColor = .secondaryLabelColor
-        return label
-    }
-
-    /// The window came to the front: a key may have been changed elsewhere since.
     func activate() { refresh() }
 
-    /// Says for each service whether a key is stored. The key itself is never shown.
-    func refresh() {
-        for known in services {
-            guard let provider = service.provider(id: known.id), let section = sections[known.id] else { continue }
-            Task {
-                let status = await provider.status()
-                switch status {
-                case .ready:
-                    section.state.stringValue = Strings.keyStored
-                    section.remove.isHidden = false
-                    section.check.isEnabled = true
-                case .missingKey:
-                    section.state.stringValue = Strings.keyMissing
-                    section.remove.isHidden = true
-                    section.check.isEnabled = false
-                default:
-                    section.state.stringValue = Strings.keyUnreadable
-                    section.remove.isHidden = false
-                    section.check.isEnabled = false
-                }
+    func deactivate() {
+        pending?.cancel()
+        keyField.stringValue = ""
+    }
+
+    private func refresh() {
+        pending?.cancel()
+        listed = nil
+        updateModels()
+        check.isEnabled = false
+        guard let provider else {
+            state.stringValue = Strings.chatNoService
+            save.isEnabled = false
+            keyField.isEnabled = false
+            return
+        }
+        pending = Task { [weak self] in
+            let status = await provider.status()
+            guard let self, !Task.isCancelled else { return }
+            switch status {
+            case .ready: self.state.stringValue = Strings.keyStored
+            case .missingKey: self.state.stringValue = Strings.keyMissing
+            default: self.state.stringValue = Strings.keyUnreadable
             }
+            self.remove.isHidden = status == .missingKey
+            self.check.isEnabled = status == .ready
         }
     }
 
     // MARK: Changes
 
-    /// The service a control belongs to. Each control carries the service's identifier.
-    private func keyedService(of sender: NSView) -> KeyedService? {
-        services.first { $0.id == sender.identifier?.rawValue }
+    @objc private func saveKey() {
+        let value = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        keyField.stringValue = ""
+        guard !value.isEmpty else { return }
+        // Catch common paste mistakes locally. Only OpenAI can verify a key.
+        guard value.hasPrefix("sk-"), value.count > 3, !value.hasPrefix("sk-ant-"), !value.hasPrefix("sk-or-"),
+              !value.contains(where: \.isWhitespace) else {
+            result.stringValue = Strings.keyFormat
+            return
+        }
+        store(value)
     }
 
-    @objc private func chooseService() {
-        guard let id = chooser.selectedItem?.identifier?.rawValue else { return }
-        service.select(id)
+    @objc private func removeKey() {
+        keyField.stringValue = ""
+        store(nil)
     }
 
-    /// Return in the key field stores what was typed and empties the field.
-    @objc func saveKey(_ sender: NSTextField) {
-        let typed = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let known = keyedService(of: sender), !typed.isEmpty else { return }
-        store(typed, known)
-        sender.stringValue = ""
-    }
-
-    @objc func removeKey(_ sender: NSButton) {
-        guard let known = keyedService(of: sender) else { return }
-        store(nil, known)
-    }
-
-    private func store(_ key: String?, _ known: KeyedService) {
-        let section = sections[known.id]
-        section?.result.stringValue = ""
+    private func store(_ value: String?) {
+        guard let secrets = service.secrets else { return }
         do {
-            guard let secrets = service.secrets else { return }
-            try secrets.setSecret(key, for: known.account)
+            try secrets.setSecret(value, for: OpenAIProvider.keyAccount)
             refresh()
         } catch {
-            section?.result.stringValue = "\(error)"
+            result.stringValue = Strings.tr("Couldn’t update Keychain.", "无法更新钥匙串。", "キーチェーンを更新できませんでした。")
         }
     }
 
-    @objc func chooseModel(_ sender: NSComboBox) {
-        guard let known = keyedService(of: sender) else { return }
-        let name = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        // The default is not written down, so that a later version's default takes effect.
-        service.settings.setModel(name == known.defaultModel ? nil : name, for: known.id)
-        if name.isEmpty { sender.stringValue = known.defaultModel }
+    @objc private func chooseModel() {
+        guard let item = model.selectedItem, item.isEnabled, let id = item.representedObject as? String,
+              OpenAIProvider.suggestedModels.contains(id) else { return }
+        service.settings.setModel(id == OpenAIProvider.defaultModel ? nil : id, for: OpenAIProvider.providerID)
+        if listed != nil { updateModels() }
     }
 
-    func comboBoxSelectionDidChange(_ notification: Notification) {
-        guard let box = notification.object as? NSComboBox, box.indexOfSelectedItem >= 0,
-              let name = box.itemObjectValue(at: box.indexOfSelectedItem) as? String else { return }
-        // The text of the box changes after this notification, so the chosen entry is taken from the list.
-        box.stringValue = name
-        chooseModel(box)
-    }
-
-    func controlTextDidEndEditing(_ notification: Notification) {
-        if let box = notification.object as? NSComboBox { chooseModel(box) }
-    }
-
-    /// Asks the service whether it accepts the stored key.
-    @objc func checkKey(_ sender: NSButton) {
-        guard let known = keyedService(of: sender), let provider = service.provider(id: known.id), let section = sections[known.id] else { return }
-        section.result.stringValue = Strings.checking
-        section.check.isEnabled = false
-        Task {
+    /// Only an explicit check contacts OpenAI. A late reply must not apply to a replacement key.
+    @objc private func checkKey() {
+        guard let provider, check.isEnabled else { return }
+        pending?.cancel()
+        check.isEnabled = false
+        result.stringValue = Strings.checking
+        pending = Task { [weak self] in
             do {
-                try await provider.verify()
-                section.result.stringValue = Strings.keyAccepted
+                let models = try await provider.availableModels()
+                guard let self, !Task.isCancelled else { return }
+                self.listed = models
+                self.updateModels()
             } catch {
-                section.result.stringValue = Strings.describe(error)
+                guard let self, !Task.isCancelled else { return }
+                self.listed = nil
+                self.updateModels()
+                self.result.stringValue = Strings.describe(error)
             }
-            section.check.isEnabled = true
+            self?.check.isEnabled = true
         }
+    }
+
+    private func updateModels() {
+        for item in model.itemArray {
+            guard let id = item.representedObject as? String else { continue }
+            item.isEnabled = listed?.contains(id) ?? true
+        }
+        // Never change the user's choice or silently move them to a different price tier.
+        guard let listed else { result.stringValue = ""; return }
+        if listed.isEmpty { result.stringValue = Strings.noMatchingModels }
+        else if model.selectedItem?.isEnabled != true { result.stringValue = Strings.modelNotListed }
+        else { result.stringValue = Strings.keyAccepted(listed.count) }
     }
 }

@@ -73,7 +73,7 @@ private final class StubTransport: HTTPTransport, @unchecked Sendable {
 
     func send(_ request: URLRequest) async throws -> HTTPReply {
         lock.withLock { sent.append(request) }
-        return HTTPReply(status: 200, body: Data("{\"data\":[]}".utf8))
+        return HTTPReply(status: 200, body: Data(#"{"data":[{"id":"gpt-6-luna"},{"id":"gpt-6.2-sol"},{"id":"gpt-image-2"}]}"#.utf8))
     }
 }
 
@@ -360,82 +360,125 @@ private func texts(in view: NSView) -> [String] {
 @MainActor
 @Test func settingsStoreAKeyAndNeverShowIt() async throws {
     NSApplication.shared.appearance = NSAppearance(named: .aqua)
-    let secrets = InMemorySecretStore()
+    let secrets = InMemorySecretStore([AnthropicProvider.keyAccount: "old-key"])
     let transport = StubTransport()
     let service = scratchService()
+    service.settings.providerID = AnthropicProvider.providerID
     service.addAPIProviders(secrets: secrets, transport: transport)
-    #expect(service.providers.map(\.name) == ["Claude API", "OpenAI API"])
+    #expect(service.providers.map(\.name) == ["OpenAI API"])
+    #expect(service.current?.id == OpenAIProvider.providerID)
 
-    let pane = PaneController(manifest: SettingsTool.manifest, frame: NSRect(x: 200, y: 200, width: 500, height: 470), ai: service) {
+    let frame = NSRect(origin: NSPoint(x: 200, y: 200), size: SettingsTool.manifest.window.defaultSize)
+    let pane = PaneController(manifest: SettingsTool.manifest, frame: frame, ai: service) {
         SettingsTool(context: $0, service: service)
     }
     prepare(pane)
     defer { pane.pane.window.orderOut(nil) }
     let settings = try #require(pane.tool as? SettingsTool)
-    let claude = try #require(settings.sections[AnthropicProvider.providerID])
-    let openAI = try #require(settings.sections[OpenAIProvider.providerID])
-
-    // The window where keys are typed is hidden from screen sharing like any other.
     pane.pane.refreshStatus()
-    #expect(pane.canHide)
+    #expect(pane.pane.isProtected)
     #expect(pane.pane.status.level == .hidden)
     #expect(pane.pane.window.isHiddenFromScreenSharing, "according to the window server")
 
-    await wait { claude.state.stringValue == Strings.keyMissing && openAI.state.stringValue == Strings.keyMissing }
-    #expect(claude.state.stringValue == Strings.keyMissing)
-    #expect(openAI.state.stringValue == Strings.keyMissing)
-    #expect(claude.remove.isHidden)
-    #expect(!claude.check.isEnabled)
-    #expect(claude.model.stringValue == "claude-opus-5-6")
-    #expect(openAI.model.stringValue == "gpt-6.3-astra")
+    await wait { settings.state.stringValue == Strings.keyMissing }
+    #expect(settings.state.stringValue == Strings.keyMissing)
+    #expect(settings.remove.isHidden)
+    #expect(!settings.check.isEnabled)
+    let model = settings.model
+    #expect(model.itemArray.compactMap { $0.representedObject as? String } == OpenAIProvider.suggestedModels)
+    #expect(model.selectedItem?.representedObject as? String == OpenAIProvider.defaultModel)
     try snapshot(pane.pane.window.contentView?.superview, "settings-empty")
 
     // Return stores the key and empties the field. From then on no view holds it.
-    claude.keyField.stringValue = "  key-for-tests \n"
-    try press(claude.keyField)
-    #expect(try secrets.secret(for: AnthropicProvider.keyAccount) == "key-for-tests")
-    #expect(try secrets.secret(for: OpenAIProvider.keyAccount) == nil)
-    #expect(claude.keyField.stringValue.isEmpty)
-    await wait { claude.state.stringValue == Strings.keyStored }
-    #expect(claude.state.stringValue == Strings.keyStored)
-    #expect(!claude.remove.isHidden)
-    #expect(openAI.state.stringValue == Strings.keyMissing, "the other service's key is its own")
+    settings.keyField.stringValue = "  sk-key-for-tests \n"
+    try press(settings.keyField)
+    #expect(try secrets.secret(for: OpenAIProvider.keyAccount) == "sk-key-for-tests")
+    #expect(settings.keyField.stringValue.isEmpty)
+    await wait { settings.state.stringValue == Strings.keyStored }
+    #expect(settings.state.stringValue == Strings.keyStored)
+    #expect(!settings.remove.isHidden)
     let shown = texts(in: try #require(pane.pane.window.contentView))
     #expect(!shown.contains { $0.contains("key-for-tests") })
-    #expect(UserDefaults.standard.dictionaryRepresentation().values.allSatisfy { !"\($0)".contains("key-for-tests") },
-            "a key is not a setting")
+    #expect(UserDefaults.standard.dictionaryRepresentation().values.allSatisfy { !"\($0)".contains("key-for-tests") })
+    for invalid in ["sk-ant-wrong-service", "another-key", "sk-two words"] {
+        settings.keyField.stringValue = invalid
+        try press(settings.save)
+        #expect(settings.result.stringValue == Strings.keyFormat)
+        #expect(settings.keyField.stringValue.isEmpty)
+        #expect(try secrets.secret(for: OpenAIProvider.keyAccount) == "sk-key-for-tests")
+    }
 
-    // The check asks the service, with the key in its header.
-    try press(claude.check)
-    await wait { claude.result.stringValue == Strings.keyAccepted }
-    #expect(claude.result.stringValue == Strings.keyAccepted)
-    #expect(transport.requests.first?.url?.absoluteString == "https://api.anthropic.com/v1/models")
-    #expect(transport.requests.first?.value(forHTTPHeaderField: "x-api-key") == "key-for-tests")
+    #expect(transport.requests.isEmpty)
+    try press(settings.check)
+    await wait { settings.check.isEnabled }
+    #expect(transport.requests.first?.url?.absoluteString == "https://api.openai.com/v1/models")
+    #expect(transport.requests.first?.value(forHTTPHeaderField: "authorization") == "Bearer sk-key-for-tests")
+    #expect(settings.result.stringValue == Strings.modelNotListed)
+    #expect(service.current?.model == OpenAIProvider.defaultModel, "checking never switches models")
+    #expect(model.itemArray.filter(\.isEnabled).compactMap { $0.representedObject as? String } == ["gpt-6.2-sol", "gpt-6-luna"])
+    pane.pane.window.setFrame(NSRect(origin: frame.origin, size: SettingsTool.manifest.window.minimumSize), display: true)
+    settle(0.1)
+    #expect(pane.pane.window.frame.width == SettingsTool.manifest.window.minimumSize.width)
+    #expect(model.visibleRect.contains(model.bounds) && model.bounds.width > 0)
+    #expect(settings.remove.visibleRect.contains(settings.remove.bounds))
+    try snapshot(pane.pane.window.contentView?.superview, "settings-unlisted")
+    pane.pane.window.setFrame(frame, display: true)
+
+    model.selectItem(at: model.indexOfItem(withRepresentedObject: "gpt-6-luna"))
+    try press(model)
+    #expect(service.settings.model(for: OpenAIProvider.providerID) == "gpt-6-luna")
+    #expect(ToolAI(service: service, manifest: ChatTool.manifest).destination?.model == "gpt-6-luna")
+    #expect(settings.result.stringValue == Strings.keyAccepted(2))
     settle()
     try snapshot(pane.pane.window.contentView?.superview, "settings")
 
-    // Another model, and back to the default, which is not written down.
-    claude.model.stringValue = "claude-haiku-5-5"
-    try press(claude.model)
-    #expect(service.settings.model(for: AnthropicProvider.providerID) == "claude-haiku-5-5")
-    #expect(service.provider(id: AnthropicProvider.providerID)?.model == "claude-haiku-5-5")
-    claude.model.stringValue = "claude-opus-5-6"
-    try press(claude.model)
-    #expect(service.settings.model(for: AnthropicProvider.providerID) == nil)
-    claude.model.stringValue = ""
-    try press(claude.model)
-    #expect(claude.model.stringValue == "claude-opus-5-6", "an empty name means the default")
+    try press(settings.remove)
+    #expect(try secrets.secret(for: OpenAIProvider.keyAccount) == nil)
+    #expect(try secrets.secret(for: AnthropicProvider.keyAccount) == "old-key")
+    await wait { settings.state.stringValue == Strings.keyMissing }
+    #expect(settings.state.stringValue == Strings.keyMissing)
+    #expect(settings.remove.isHidden)
+    #expect(settings.result.stringValue.isEmpty)
+    #expect(model.itemArray.filter(\.isEnabled).compactMap { $0.representedObject as? String } == OpenAIProvider.suggestedModels)
+    for id in OpenAIProvider.suggestedModels {
+        model.selectItem(at: model.indexOfItem(withRepresentedObject: id))
+        try press(model)
+        #expect(service.current?.model == id)
+    }
+    model.selectItem(at: model.indexOfItem(withRepresentedObject: OpenAIProvider.defaultModel))
+    try press(model)
+    #expect(service.settings.model(for: OpenAIProvider.providerID) == nil)
+    #expect(transport.requests.count == 1)
+}
 
-    // Which service the tools ask.
-    #expect(service.current?.id == AnthropicProvider.providerID)
-    settings.chooser.selectItem(at: 1)
-    try press(settings.chooser)
-    #expect(service.current?.id == OpenAIProvider.providerID)
-    #expect(service.settings.providerID == OpenAIProvider.providerID)
-
-    try press(claude.remove)
-    #expect(try secrets.secret(for: AnthropicProvider.keyAccount) == nil)
-    await wait { claude.state.stringValue == Strings.keyMissing }
-    #expect(claude.state.stringValue == Strings.keyMissing)
-    #expect(claude.remove.isHidden)
+@MainActor
+@Test func settingsShareOneGPTWithTheWorkspace() async throws {
+    let suite = "offair-workspace-gpt-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let service = AIService(settings: AISettings(defaults: defaults))
+    let transport = StubTransport()
+    service.addAPIProviders(secrets: InMemorySecretStore([OpenAIProvider.keyAccount: "sk-key-for-tests"]), transport: transport)
+    let registry = ToolRegistry()
+    try registry.register(ChatTool.self)
+    let catalog = PluginCatalog(registry: registry, defaults: defaults)
+    let workspace = Workspace(catalog: catalog, ai: service, frame: NSRect(origin: NSPoint(x: 180, y: 140), size: Workspace.defaultSize))
+    let host = workspace.pane
+    prepare(host)
+    host.activateTool()
+    defer { host.pane.close() }
+    try #require(workspace.show(.settings))
+    let settings = try #require(host.tool as? SettingsTool)
+    await wait { settings.check.isEnabled }
+    #expect(settings.model.isEnabled)
+    settings.model.selectItem(at: settings.model.indexOfItem(withRepresentedObject: "gpt-6.2-sol"))
+    try press(settings.model)
+    settle(0.1)
+    try snapshot(host.pane.window.contentView?.superview, "settings-workspace-gpt")
+    try #require(workspace.show(.tool(ChatTool.manifest.id)))
+    let chat = try #require(host.tool as? ChatTool)
+    #expect(chat.transcript.placeholder == Strings.chatEmpty(service: "OpenAI API", model: "gpt-6.2-sol"))
+    #expect(ToolAI(service: service, manifest: SolveTool.manifest).destination?.model == "gpt-6.2-sol")
+    #expect(AISettings(defaults: defaults).model(for: OpenAIProvider.providerID) == "gpt-6.2-sol")
+    #expect(transport.requests.isEmpty)
 }

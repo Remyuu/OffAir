@@ -182,7 +182,9 @@ cat > "$PLIST" <<PLIST_END
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSCameraUsageDescription</key><string>OffAir uses the camera to take a picture of a question for the Question Helper window.</string>
+  <key>NSCameraUsageDescription</key><string>OffAir takes pictures for AI Workbench when you choose Camera.</string>
+  <key>NSMicrophoneUsageDescription</key><string>OffAir uses microphone audio for live translation and interview assistance when you start listening.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>OffAir converts speech into text on this Mac for translation and interview assistance.</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHumanReadableCopyright</key><string>MIT License</string>
 </dict>

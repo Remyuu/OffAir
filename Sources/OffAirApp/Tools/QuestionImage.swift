@@ -21,32 +21,13 @@ struct QuestionImage: Equatable, Sendable {
         return normalized(from: data)
     }
 
-    /// Takes an image out of a pasteboard, whether it is a file, image data or an `NSImage`.
-    static func from(pasteboard: NSPasteboard) -> QuestionImage? {
-        // A file comes before other forms: a file dragged from Finder can carry its icon as image data too.
-        if let objects = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
-            for object in objects {
-                if let url = object as? NSURL, let image = load(from: url as URL) { return image }
-            }
-        }
-        for type in [NSPasteboard.PasteboardType.png, .tiff] {
-            if let data = pasteboard.data(forType: type), let image = normalized(from: data) { return image }
-        }
-        if let images = pasteboard.readObjects(forClasses: [NSImage.self], options: nil) as? [NSImage] {
-            for image in images {
-                if let tiff = image.tiffRepresentation, let picture = normalized(from: tiff) { return picture }
-            }
-        }
-        return nil
-    }
-
     /// Keeps a picture as it is when a service takes it as it is, and otherwise makes one it takes.
     static func normalized(from data: Data) -> QuestionImage? {
         guard !data.isEmpty, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let uti = CGImageSourceGetType(source) as String?
         let mediaType = uti.flatMap(supportedMediaType(for:))
         let size = pixelSize(of: source)
-        if let mediaType, data.count <= maxBytes, max(size.width, size.height) <= maxPixels {
+        if let mediaType, data.count <= maxBytes, min(size.width, size.height) > 0, max(size.width, size.height) <= maxPixels {
             return QuestionImage(data: data, mediaType: mediaType)
         }
 
@@ -63,13 +44,16 @@ struct QuestionImage: Equatable, Sendable {
         }
         // PNG has no quality setting. A picture with transparency that is too large is put on white and sent as JPEG.
         let opaque = hasAlpha ? flattened(thumbnail) : thumbnail
-        guard let opaque else { return nil }
+        return opaque.flatMap(jpeg)
+    }
+
+    static func jpeg(_ opaque: CGImage) -> QuestionImage? {
         for quality in [0.85, 0.72, 0.6, 0.5, 0.4] {
             if let image = encode(opaque, type: .jpeg, mediaType: "image/jpeg", quality: quality), image.data.count <= maxBytes {
                 return image
             }
         }
-        return encode(opaque, type: .jpeg, mediaType: "image/jpeg", quality: 0.4)
+        return nil
     }
 
     /// Draws a picture that has transparency onto white, so it can go as a JPEG.

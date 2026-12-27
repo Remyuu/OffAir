@@ -134,8 +134,8 @@ final class StatusPill: NSControl {
 final class StatusDetailsController: NSViewController {
     var onToggle: ((Bool) -> Void)?
     var onLearnMore: (() -> Void)?
-    /// Off for a window that has to stay visible: the switch is shown, and cannot be turned on.
-    var canHide = true
+    /// In a popover, the details have a window of their own. In the island they share its panel.
+    var isPopover = false
 
     private let status: OffAirStatus
     private let toggle = NSSwitch()
@@ -146,6 +146,11 @@ final class StatusDetailsController: NSViewController {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        if isPopover { view.window?.sharingType = .none }
+    }
 
     override func loadView() {
         let level = status.level
@@ -198,7 +203,6 @@ final class StatusDetailsController: NSViewController {
         let switchLabel = NSTextField(labelWithString: Strings.switchLabel)
         switchLabel.font = .systemFont(ofSize: 13)
         toggle.state = status.isRequested ? .on : .off
-        toggle.isEnabled = canHide
         toggle.controlSize = .small
         toggle.target = self
         toggle.action = #selector(toggled)

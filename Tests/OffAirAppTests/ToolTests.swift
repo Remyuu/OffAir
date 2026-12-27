@@ -43,10 +43,10 @@ private final class ProbeTool: NSObject, OffAirTool {
     @objc private func runCommand() { ranCommand = true }
 }
 
-/// A tool that captures and lets a model answer, and therefore has to be seen by everyone who watches the screen.
+/// A third-party tool that needs a standalone window.
 @MainActor
 private final class OpenTool: OffAirTool {
-    static let manifest = ToolManifest(id: "open", name: ["en": "Open"], symbol: "eye", surface: .shared, needs: [.screenCapture, .aiAnswer])
+    static let manifest = ToolManifest(id: "open", name: ["en": "Open"], symbol: "eye", surface: .windowOnly, needs: [.screenCapture, .aiAnswer])
     init(context: ToolContext) {}
     func makeView() -> NSView { NSView() }
 }
@@ -82,7 +82,7 @@ private func makeIsland(_ registry: ToolRegistry) -> IslandController {
     let island = makeIsland(registry)
     defer { island.pane.window.orderOut(nil) }
 
-    #expect(island.tools.map(\.id) == ["note", "probe", "web"], "a tool that has to stay visible is not offered in the island")
+    #expect(island.tools.map(\.id) == ["note", "probe", "web"], "a window-only tool is not offered in the island")
     #expect(island.currentToolID == "note", "the first tool is the one in front")
     #expect(island.tool("probe") == nil, "a tool is made when it is first shown")
 
@@ -120,7 +120,7 @@ private func makeIsland(_ registry: ToolRegistry) -> IslandController {
 }
 
 @MainActor
-@Test func aToolDeclaredVisibleGetsAWindowThatCannotBeHidden() {
+@Test func standaloneToolsStartProtectedAndCanBeProtectedAgain() {
     _ = NSApplication.shared
     let pane = PaneController(tool: OpenTool.self, frame: NSRect(x: 200, y: 200, width: 480, height: 340))
     pane.pane.window.alphaValue = 0
@@ -129,15 +129,18 @@ private func makeIsland(_ registry: ToolRegistry) -> IslandController {
     defer { pane.pane.window.orderOut(nil) }
     settle()
     pane.pane.refreshStatus()
-    #expect(!pane.canHide)
-    #expect(pane.pane.status.level == .visible)
-    #expect(!pane.pane.window.isHiddenFromScreenSharing)
+    #expect(pane.pane.isProtected)
+    #expect(pane.pane.status.level == .hidden)
+    #expect(pane.pane.window.isHiddenFromScreenSharing)
 
+    pane.setProtected(false)
+    settle()
+    #expect(!pane.pane.isProtected)
     pane.setProtected(true)
     settle()
     pane.pane.refreshStatus()
-    #expect(pane.pane.status.level == .visible, "asking to hide it changes nothing")
-    #expect(!pane.pane.window.isHiddenFromScreenSharing)
+    #expect(pane.pane.status.level == .hidden)
+    #expect(pane.pane.window.isHiddenFromScreenSharing)
 }
 
 @MainActor

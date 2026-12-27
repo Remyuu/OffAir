@@ -13,9 +13,6 @@ public final class ToolRegistry {
         case duplicateIdentifier(String)
         /// The manifest has no name.
         case missingName(String)
-        /// The tool takes in the screen, the system's sound or the camera and lets a model answer freely about it,
-        /// and asks for a hidden surface.
-        case mustBeShared(String)
 
         public var description: String {
             switch self {
@@ -25,8 +22,6 @@ public final class ToolRegistry {
                 return "a tool is already registered as \"\(id)\""
             case .missingName(let id):
                 return "the tool \"\(id)\" has no name"
-            case .mustBeShared(let id):
-                return "the tool \"\(id)\" captures and lets a model answer freely, so its surface must be .shared"
             }
         }
     }
@@ -36,8 +31,11 @@ public final class ToolRegistry {
 
     public init() {}
 
-    /// The tools that run on this Mac's system.
-    public var available: [OffAirTool.Type] { tools.filter { $0.manifest.isAvailable } }
+    /// Optional tools disabled by the host. Their manifests remain available to its catalog.
+    public var disabled: Set<String> = []
+
+    /// The enabled tools that run on this Mac.
+    public var available: [OffAirTool.Type] { tools.filter { $0.manifest.isAvailable && !disabled.contains($0.manifest.id) } }
 
     public func tool(id: String) -> OffAirTool.Type? { tools.first { $0.manifest.id == id } }
 
@@ -49,12 +47,7 @@ public final class ToolRegistry {
         tools.append(tool)
     }
 
-    /// Checks a manifest against the rules that hold for every tool.
-    ///
-    /// One of them is about what a hidden surface is for. It keeps the user's own content out of a screen share:
-    /// notes, a page, a transcript. It is not for answers a model gives about what is on the screen, in the
-    /// speakers or in front of the camera while other people watch. A tool that captures and also lets a model
-    /// answer freely therefore has to show in a visible window. Transcribing and translating are not answering.
+    /// Check identity and naming. Window protection belongs to the host for every capability.
     public nonisolated static func validate(_ manifest: ToolManifest) throws {
         let id = manifest.id
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789-")
@@ -63,9 +56,5 @@ public final class ToolRegistry {
             throw RegistrationError.invalidIdentifier(id)
         }
         guard manifest.name.values.contains(where: { !$0.isEmpty }) else { throw RegistrationError.missingName(id) }
-        if manifest.surface == .hidden, manifest.needs.contains(.aiAnswer),
-           !manifest.needs.isDisjoint(with: ToolManifest.Capability.capturing) {
-            throw RegistrationError.mustBeShared(id)
-        }
     }
 }

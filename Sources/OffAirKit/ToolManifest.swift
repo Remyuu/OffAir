@@ -2,18 +2,24 @@ import AppKit
 
 /// What a tool is and what it needs. A host reads it before the tool is created.
 public struct ToolManifest {
-    /// Where a tool may be shown.
+    /// Where a tool fits. All tools start protected from screen sharing.
     public enum Surface: String, Sendable {
-        /// In the island or in a window that is hidden from screen sharing. The user can make it visible.
+        /// In the island or in a window.
         case hidden
-        /// Only in a window that everyone watching the screen can see. It cannot be hidden.
-        case shared
+        /// In a separate protected window, for tools that need more room.
+        case windowOnly
+
+        /// Older tools used this spelling for a standalone window.
+        @available(*, deprecated, renamed: "windowOnly")
+        public static var shared: Self { .windowOnly }
     }
 
     /// What a tool uses beyond its own view.
     public enum Capability: String, Hashable, Sendable, CaseIterable {
         /// Records what the Mac plays.
         case systemAudio
+        /// Uses microphone input after permission.
+        case microphone
         /// Takes pictures of the screen.
         case screenCapture
         /// Uses the camera.
@@ -26,7 +32,7 @@ public struct ToolManifest {
         case network
 
         /// The capabilities that take in what is on the screen, in the speakers or in front of the camera.
-        public static let capturing: Set<Capability> = [.systemAudio, .screenCapture, .camera]
+        public static let capturing: Set<Capability> = [.systemAudio, .microphone, .screenCapture, .camera]
     }
 
     /// How large a window of the tool is.

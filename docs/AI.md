@@ -1,49 +1,58 @@
 # Models
 
-A tool can ask a model. The app comes with two tools that do, the AI chat and the Question Helper, and with two services to ask: the Claude API and the OpenAI API. Each service needs a key of your own. OffAir has no server and no account of its own.
+OffAir currently uses the OpenAI API exclusively. Chat, AI Workbench, Live Translation and Interview Assistant share one GPT model and one API key. You can change the model in **AI Settings** (⌘,).
 
-Both services are reached the way their documentation describes. So far no request from OffAir has gone to either of them: the tests answer from a script. [TESTED.md](TESTED.md) says what was checked.
+## Picking a model
+
+The first four choices cover different tasks. Try **GPT-6.3 Astra** (the default) for complex reasoning, **GPT-6.2 Sol** for everyday tasks, **GPT-6.1 Terra** for images and writing, or **GPT-6 Luna** for low-cost batches. See the [OpenAI model guide](https://developers.openai.com/api/docs/models) for capabilities and pricing.
+
+The menu also includes GPT-6.2 Astra, GPT-6.1 Sol, GPT-6 Astra, GPT-6 Sol, GPT-5.6 Sol, Terra and Luna, GPT-5.5, GPT-5.4, GPT-5.4 mini and GPT-5.2. All 15 options accept images and stream text. The menu and outgoing requests use the same list in [OpenAIProvider.swift](../Sources/OffAirKit/AI/OpenAIProvider.swift).
+
+**Check key and models** requests [the account’s model list](https://developers.openai.com/api/reference/resources/models/methods/list) from OpenAI. For this settings session, models absent from that list appear dimmed. Choose another model if the current one is missing. The check leaves your selection alone and sends no prompt. Model access, quota and billing depend on your account.
+
+On upgrade, an older service selection resolves to OpenAI. OffAir keeps a supported OpenAI model selection and uses the default for unrecognized names. Keys for other services stay untouched in Keychain.
 
 ## What leaves your Mac
 
-- What you type into the chat, the earlier turns of the same conversation and one fixed instruction ("be brief, answer in plain text") go to the service you chose, over HTTPS, straight from this Mac.
-- In the Question Helper, the picture of the question, an optional note and one fixed instruction go to the service you chose. The answer comes back piece by piece. The picture and the answer stay in memory; nothing is written to disk.
-- A key goes only to the service it belongs to, as a header of the request.
-- Nothing is sent before you send a question. The one exception is the Check button in the settings, which asks the service for its list of models to see whether it accepts the key.
+- What you type into the chat, the earlier turns of the same conversation and one fixed instruction ("be brief, answer in plain text") go directly to OpenAI over HTTPS.
+- In AI Workbench, each request includes the selected task, one text item or one or more images, and optional instructions. A PDF page is rendered locally and sent as an image. Files are identified by name only in the local queue. When you explicitly select automatic processing, a successful import starts a run. Each request can incur API charges.
+- The speech tools use on-device recognition. After a pause or final transcription, text is sent for translation or to generate a suggested interview answer. The interview background field, when filled, accompanies each question. Audio buffers are not sent to the model.
+- OffAir sends your key to OpenAI in the Authorization header.
+- Model requests start when you submit content, when you enable automatic processing and import, or when you start a speech tool and it transcribes a phrase.
 - The chat keeps the conversation in memory. It is gone when you choose New Conversation, close the window or quit. Nothing is written to disk.
-- What the service keeps is the service's matter. OffAir asks OpenAI not to store the answer (`store: false`). The Claude API has no such switch in a request: your account's terms decide.
+- OffAir sets `store: false` on each request. Your OpenAI account terms govern data retention.
 
-Hiding the window keeps the conversation out of your screen share. It does not keep it from the service. The Question Helper window cannot be hidden: it captures a picture and lets a model answer, so everyone watching your screen sees it.
+Every tool starts with screen sharing protection enabled. Screen sharing settings do not limit what model providers receive. Local task templates and settings persist. The app keeps daily model usage totals without prompt text, answers, images, audio or keys. Clipboard copies and CSV exports are outside the app.
+
+## Usage
+
+The dashboard counts OffAir model calls from this installation. Cancelled or unsuccessful streams may count as requests without token data. The price editor applies your USD rates per million tokens to all days for each model. If usage or pricing is incomplete the estimate is unavailable. It excludes subscriptions and non-token fees.
+
+OpenAI input totals include the cached portion. The ledger subtracts reported reads and writes before pricing ordinary input. [OpenAI prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching)
+
+The hit rate divides cache reads by total input, including reads and writes. The chart can switch between tokens, requests and estimated cost.
 
 ## Keys
 
-Choose **⋯ › AI Settings…**, or press ⌘, while the keyboard is in the island or in an OffAir window. Paste the key and press Return. The field empties, and from then on the app shows only whether a key is stored, never the key. The settings window is hidden from screen sharing like the others, so a key that you paste while you share your screen is not in the picture.
+Open **⋯ › AI Settings…**, paste your OpenAI API key and press Return or click **Save**. Saving checks the format locally and clears the field. Only **Check key and models** contacts OpenAI from this window.
 
-The keys are generic passwords in your login keychain, filed under the app's bundle identifier (`io.github.remyuu.offair`, or your own if you built the app under another name). They are not in the app's defaults, in a file of the app, in a log or on a command line. **Remove Key** deletes the entry. Keychain Access shows and deletes it too.
+The app stores the key as a generic password under its bundle identifier (`io.github.remyuu.offair` by default) and account `openai-api-key`. **Remove Key** deletes this entry. You can also manage it in Keychain Access.
 
 macOS ties a keychain entry to the program that wrote it. `scripts/make-app.sh` signs the app ad hoc, so every rebuild is a new program to the keychain, and the system then asks whether the app may read the entry. If you rebuild often, expect that question.
 
-## The services
+## OpenAI requests
 
-| | Claude API | OpenAI API |
-|---|---|---|
-| Request | `POST https://api.anthropic.com/v1/messages` | `POST https://api.openai.com/v1/responses` |
-| Model by default | `claude-opus-5-6` | `gpt-6.3-astra` |
-| Key check | `GET /v1/models` | `GET /v1/models` |
+OffAir streams answers from `POST https://api.openai.com/v1/responses` and checks keys with `GET https://api.openai.com/v1/models`. The transport rejects redirects. Fast requests set reasoning effort to `low`. Other requests use the model’s default. When the model declines, the adapter reports `.refused` and the tool removes any partial answer.
 
-The model field of the settings takes any model name of the service. The default is not written down, so a later version of OffAir can move it.
+The tests use a scripted transport. See [TESTED.md](TESTED.md) for coverage and limitations.
 
-Answers are streamed. A redirect is refused and not followed, so a key never travels to another host than the one above.
+## AI Workbench
 
-**Claude API.** Requests carry the API version `2026-10-21`. How long the model thinks is left to the model. A request's `preference` sets the effort (`low`, `medium`, `high`) for the models that take one. For the models that support it, the request also carries `fallbacks: "default"`: when the model declines a request, the service may hand it to another one, and `AIFinish.model` says which model answered. A conversation goes back to the service as text, without the model's thinking from earlier turns. Claude Opus 5.6 is not served to organizations that have zero data retention; choose `claude-opus-5-5` there.
+Quick answers use fast mode. Explanations use balanced mode. Other tasks include translation, summarization, text extraction, editing and local templates. Select the task before importing. Question modes split numbered questions with their answer choices, blocks separated by blank lines, or simple line-by-line lists. Other actions keep a pasted document together. The queue sends requests in order, without carrying over previous answers.
 
-**OpenAI API.** Requests carry `store: false`. `preference: .fast` asks for low reasoning effort; otherwise the service's default applies.
+The long side of a normalized image is limited to 2048 pixels and the encoded image to 4.5 MB. Drag in pictures, select files, use the camera or draw a screen rectangle. The app never starts a continuous screen recording for this tool. You can group two to four waiting images as one request.
 
-**When a service declines.** Both services can decline to answer. The adapters report that as `.refused`, and the tool removes what had arrived before, because a refused answer is not an answer.
-
-## A question in a picture
-
-The Question Helper sends a message with an image part and a text part. Both services accept pictures. Its **Answer** mode uses `preference: .fast` and asks for the final answer first; **Explain** uses `.balanced` and asks for the steps. A picture larger than 2048 pixels on its long side or 4.5 MB is reduced and encoded before it is sent. The tool declares `.camera` and `.aiAnswer`, so its surface is `.shared`: it gets an ordinary window that cannot be hidden and is not offered in the island.
+Account errors and rate limits pause the run. A bad input only fails that row. Stop leaves partial text marked as stopped. Resume resubmits the stopped row and any remaining queued items. Once the queue is empty, Retry targets failed or truncated rows. Declined responses are discarded. You can repeat a single item from the window. The CSV contains the input text or filename, task, state, output and details.
 
 ## In a tool
 
@@ -91,7 +100,7 @@ final class RewordTool: OffAirTool {
 }
 ```
 
-- An `AIRequest` holds instructions, the conversation and a preference: `.fast`, `.balanced` or `.thorough`. It names no service and no model. The user chooses those.
+- An `AIRequest` holds instructions, the conversation and a preference: `.fast`, `.balanced` or `.thorough`. The app supplies the model chosen in AI Settings.
 - A message can carry pictures: `AIMessage(role: .user, parts: [.text("What is this?"), .image(png, mediaType: "image/png")])`.
 - The answer arrives as `.text` pieces and ends with `.finished`, which says whether the answer is complete, was cut off at the length limit or was refused. Anything else ends the stream with an `AIError`.
 - Cancelling the task that reads the stream cancels the request.
@@ -99,9 +108,9 @@ final class RewordTool: OffAirTool {
 - A tool never sees a key.
 - For a tool that declared neither capability, every request fails with `AIError.notDeclared`.
 
-The rule about hidden places applies: a tool that captures the screen, the system's sound or the camera and declares `.aiAnswer` has to be `surface: .shared`. See [TOOLS.md](TOOLS.md).
+The host provides the same window protection for capture and text-only tasks. See [TOOLS.md](TOOLS.md).
 
-## Another service
+## Custom OffAirKit hosts
 
 A service is a type that conforms to `AIProvider`. This one needs no network and no key, which makes it handy for trying a tool:
 
@@ -129,15 +138,13 @@ struct EchoProvider: AIProvider {
 }
 ```
 
-Add it before the app starts:
+In your own host, register the provider before starting any tools.
 
 ```swift
 AIService.shared.add(EchoProvider())
 ```
 
-The settings list every provider under "Tools ask". The key and model fields exist only for the two services the app comes with. A provider of your own that needs a secret gets a `SecretStore` handed in, as `AnthropicProvider` does; `KeychainStore` is the one that keeps secrets in the keychain.
-
-An adapter for another service that speaks HTTP and streams server-sent events belongs in `Sources/OffAirKit/AI`, beside the two that are there. `AnswerStream` does the transport and the errors. The adapter writes the request and an `AnswerParser` that turns the service's events into `AIEvent`s. `AnthropicProvider.swift` and `OpenAIProvider.swift` are each under two hundred lines that way.
+The bundled app registers only `OpenAIProvider`. Other adapters are available to library hosts that register them explicitly and provide their own settings. Pass a `SecretStore` to adapters that need credentials. `KeychainStore` uses the login keychain.
 
 ## What is not there yet
 
@@ -145,4 +152,4 @@ An adapter for another service that speaks HTTP and streams server-sent events b
 - Markdown in the chat. The model is asked for plain text.
 - Saving a conversation.
 - A choice of service or model per tool. There is one choice for all tools.
-- A search of the web or of a question bank. The Question Helper reads the picture with the model chosen in the settings; it does not call a search API.
+- A search of the web or of a question bank. AI Workbench sends input to the selected model without querying a search API.

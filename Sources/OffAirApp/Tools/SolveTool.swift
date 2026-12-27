@@ -3,122 +3,105 @@ import OffAir
 import OffAirKit
 import UniformTypeIdentifiers
 
-/// A drop area that takes a picture file or image data.
-@MainActor
-final class ImageDropView: NSView {
-    var onImage: ((QuestionImage) -> Void)?
-    var onReject: (() -> Void)?
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        registerForDraggedTypes([.fileURL, .png, .tiff])
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 10, yRadius: 10)
-        NSColor.controlBackgroundColor.setFill()
-        path.fill()
-        NSColor.separatorColor.setStroke()
-        path.lineWidth = 1
-        path.stroke()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-    }
-
-    private func image(from info: NSDraggingInfo) -> QuestionImage? {
-        QuestionImage.from(pasteboard: info.draggingPasteboard)
-    }
-
-    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        image(from: sender) != nil ? .copy : []
-    }
-
-    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        image(from: sender) != nil
-    }
-
-    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let image = image(from: sender) else {
-            onReject?()
-            return false
-        }
-        onImage?(image)
-        return true
-    }
-}
-
-/// A question in a picture: dropped, pasted, chosen from a file or taken with the camera.
-///
-/// The answer is written out as it arrives. The picture and the answer go to the service the user chose;
-/// nothing is saved. A tool that captures and lets a model answer has to be seen by everyone watching the
-/// screen, so this one lives in an ordinary window that cannot be hidden.
+/// The window holds a queue of independent questions. Only one request is in flight at a time.
 @MainActor
 final class SolveTool: NSObject, OffAirTool {
-    enum Mode: String {
-        /// The final answer first, as briefly as possible.
-        case quick
-        /// The solution step by step.
-        case explain
-    }
-
     private enum Style { case answer, notice }
-
-    private enum Outcome {
-        case finished(AIFinish)
-        case stopped
-        case failed(Error)
-    }
 
     static let manifest = ToolManifest(
         id: "solve",
-        name: ["en": "Question Helper", "zh-Hans": "讲题助手", "ja": "問題ヘルパー"],
-        symbol: "camera.viewfinder",
-        surface: .shared,
-        needs: [.camera, .aiAnswer, .network],
-        window: ToolManifest.WindowLayout(defaultSize: NSSize(width: 520, height: 600), minimumSize: NSSize(width: 420, height: 420)))
+        name: ["en": "AI Workbench", "zh-Hans": "AI 工作台", "ja": "AI ワークスペース"],
+        symbol: "square.stack.3d.up",
+        surface: .hidden,
+        needs: [.camera, .screenCapture, .aiAnswer, .network],
+        window: ToolManifest.WindowLayout(defaultSize: NSSize(width: 890, height: 680), minimumSize: NSSize(width: 740, height: 520)))
 
-    static let quickInstructions = """
-        You help with a question shown in a picture. Read the question and give the final answer first, as briefly as possible. \
-        Answer in the language of the question. If it is a multiple-choice question, give the option letter and its text. \
-        Write plain text; the window does not render Markdown.
-        """
+    let optionButton = WorkbenchButton(title: Strings.taskOptions, target: nil, action: nil)
+    let resultTitle = NSTextField(labelWithString: "")
+    let sourceLabel = NSTextField(labelWithString: "")
+    let thumb = NSImageView()
+    let loading = NSProgressIndicator()
+    var optionsRow: NSStackView?
+    var optionsHeight: NSLayoutConstraint?
+    let hintButton = WorkbenchButton(title: "", target: nil, action: nil)
+    let regionButton = WorkbenchButton(title: Strings.taskRegion, target: nil, action: nil)
+    let groupButton = WorkbenchButton(title: Strings.taskAttach, target: nil, action: nil)
+    let pageButton = WorkbenchButton(title: "", target: nil, action: nil)
+    let previousButton = SymbolButton(symbol: "chevron.left", tip: Strings.taskPrevious)
+    let nextButton = SymbolButton(symbol: "chevron.right", tip: Strings.taskNext)
+    var isCompact: Bool { context.surface.placement == .island }
+    private var pageIndex = 0
+    private var isSelecting = false
+    private var regionToken = 0
+    private var holdUntil = Date.distantPast
+    var keepsIslandOpen: Bool { isSelecting || isImporting || isAnswering || Date() < holdUntil }
+    private var plugin: AIAction?
+    private var action: AIAction { plugin ?? WorkbenchActions.all[max(0, modeControl.indexOfSelectedItem)] }
 
-    static let explainInstructions = """
-        You help with a question shown in a picture. Read the question and explain the solution step by step. \
-        Answer in the language of the question. Write plain text; the window does not render Markdown. \
-        End with the final answer clearly stated.
-        """
+    func configure(plugin: TaskPlugin) {
+        self.plugin = plugin.action
+        modeControl.removeAllItems()
+        modeControl.addItem(withTitle: plugin.title)
+        modeControl.isEnabled = false
+        modeControl.widthAnchor.constraint(lessThanOrEqualToConstant: 160).isActive = true
+        noteField.placeholderString = Strings.solveNotePlaceholder
+        updatePlaceholder()
+        updateControls()
+    }
+    private var isQuestion: Bool { action.id == "answer" || action.id == "explain" }
+    private var lastDestination: (service: String, model: String)?
 
-    let dropView = ImageDropView()
+    let dropView = SolveDropView()
+    let table = NSTableView()
+    let summary = NSTextField(labelWithString: "")
+    let progress = BatchProgress()
+    let blankLabel = NSTextField(labelWithString: Strings.batchBlank)
+    let answerLabel = NSTextField(labelWithString: Strings.batchAnswer)
+    let destinationLabel = NSTextField(labelWithString: "")
+    let settingsButton = SymbolButton(symbol: "gearshape", tip: Strings.aiSettings)
+    let feedback = NSTextField(labelWithString: "")
+    let autoButton = NSButton(checkboxWithTitle: Strings.batchAuto, target: nil, action: nil)
+    let removeButton = WorkbenchButton(title: Strings.batchRemove, target: nil, action: nil)
+    let redoButton = WorkbenchButton(title: Strings.batchRedo, target: nil, action: nil)
+    let copyButton = WorkbenchButton(title: Strings.batchCopy, target: nil, action: nil)
+    let copyAllButton = WorkbenchButton(title: Strings.batchCopyAll, target: nil, action: nil)
+    let exportButton = WorkbenchButton(title: Strings.batchExport, target: nil, action: nil)
+    let questionScroll: NSScrollView
+    let questionText: OffAirTextView
+    weak var placeholderView: NSView?
     let imageView = NSImageView()
     let placeholderLabel = NSTextField(wrappingLabelWithString: Strings.solveImagePlaceholder)
-    let chooseButton = NSButton(title: Strings.solveChooseImage, target: nil, action: nil)
-    let pasteButton = NSButton(title: Strings.solvePaste, target: nil, action: nil)
-    let cameraButton = NSButton(title: Strings.solveCamera, target: nil, action: nil)
-    let takePhotoButton = NSButton(title: Strings.solveTakePhoto, target: nil, action: nil)
-    let modeControl = NSSegmentedControl(labels: [Strings.solveQuick, Strings.solveExplain], trackingMode: .selectOne, target: nil, action: nil)
+    let chooseButton = WorkbenchButton(title: Strings.solveChooseImage, target: nil, action: nil)
+    let pasteButton = WorkbenchButton(title: Strings.solvePaste, target: nil, action: nil)
+    let cameraButton = WorkbenchButton(title: Strings.solveCamera, target: nil, action: nil)
+    let takePhotoButton = WorkbenchButton(title: Strings.solveTakePhoto, target: nil, action: nil)
+    let modeControl = TaskMenu()
     let noteField = NSTextField()
-    let clearButton = NSButton(title: Strings.solveClear, target: nil, action: nil)
-    let solveButton = NSButton(title: Strings.solveAction, target: nil, action: nil)
+    let clearButton = WorkbenchButton(title: Strings.solveClear, target: nil, action: nil)
+    let solveButton = WorkbenchButton(title: Strings.solveAction, target: nil, action: nil)
 
     let transcript: OffAirTextView
-    private let scroll: NSScrollView
+    let scroll: NSScrollView
     private let context: ToolContext
     private let camera: CameraSource
-    private(set) var image: QuestionImage?
+    private(set) var batch = SolveBatch()
+    private(set) var selectedIndex: Int?
+    private var activeIndex: Int?
+    private var followActive = true
+    private var importing: Task<Void, Never>?
+    private var destinationTask: Task<Void, Never>?
+    var isImporting: Bool { importing != nil }
+    private var selected: SolveItem? { selectedIndex.map { batch.items[$0] } }
+    var image: QuestionImage? {
+        guard let pictures = selected?.input.images, pictures.indices.contains(pageIndex) else { return nil }
+        return pictures[pageIndex]
+    }
     private var isCameraOn = false
     private var isStartingCamera = false
     private var isCapturingPhoto = false
     /// Counts camera work, so that a late start, photo or error is dropped after the camera was stopped.
     private var cameraToken = 0
     private var answering: Task<Void, Never>?
-    /// Counts questions, so that an answer to a question that was cleared is dropped.
-    private var question = 0
 
     /// Whether an answer is on its way.
     var isAnswering: Bool { answering != nil }
@@ -131,7 +114,19 @@ final class SolveTool: NSObject, OffAirTool {
         self.context = context
         self.camera = camera ?? AVCameraSource()
         (scroll, transcript) = OffAirTextView.makeScrollable()
+        (questionScroll, questionText) = OffAirTextView.makeScrollable()
         super.init()
+        questionText.isEditable = false
+        questionText.isSelectable = true
+        questionText.font = .systemFont(ofSize: 15, weight: .medium)
+        questionText.textContainerInset = NSSize(width: 6, height: 4)
+        questionText.drawsBackground = false
+        questionScroll.drawsBackground = false
+        questionScroll.borderType = .noBorder
+        questionScroll.isHidden = true
+        questionScroll.autohidesScrollers = true
+        questionText.unregisterDraggedTypes()
+        imageView.unregisterDraggedTypes()
 
         imageView.imageScaling = .scaleProportionallyUpOrDown
         imageView.imageAlignment = .alignCenter
@@ -148,9 +143,31 @@ final class SolveTool: NSObject, OffAirTool {
         placeholderLabel.maximumNumberOfLines = 3
         placeholderLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        for button in [chooseButton, pasteButton, cameraButton, takePhotoButton, clearButton, solveButton] {
+        for button in [chooseButton, pasteButton, cameraButton, takePhotoButton, clearButton, solveButton,
+                       removeButton, redoButton, copyButton, copyAllButton, exportButton, regionButton, groupButton, pageButton] {
             button.bezelStyle = .rounded
         }
+        for button in [removeButton, clearButton, redoButton, copyButton, pageButton, groupButton] { button.controlSize = .small }
+        for (button, action) in [(removeButton, #selector(removeSelected)), (redoButton, #selector(redo)),
+                                 (regionButton, #selector(captureRegion)), (groupButton, #selector(groupPictures)),
+                                 (pageButton, #selector(flipPage)), (copyButton, #selector(copyAnswer)), (copyAllButton, #selector(copyAll)),
+                                 (exportButton, #selector(exportCSV)), (autoButton, #selector(toggleAuto))] {
+            button.target = self
+            button.action = action
+        }
+        settingsButton.target = self
+        settingsButton.action = #selector(openSettings)
+        previousButton.target = self
+        previousButton.action = #selector(previousItem)
+        nextButton.target = self
+        nextButton.action = #selector(nextItem)
+        optionButton.target = self
+        optionButton.action = #selector(toggleOptions)
+        hintButton.target = self
+        hintButton.action = #selector(captureRegion)
+        groupButton.toolTip = Strings.taskGroupHint
+        pageButton.toolTip = Strings.taskPage
+        autoButton.toolTip = Strings.batchAutoHint
         takePhotoButton.isHidden = true
         solveButton.keyEquivalent = "\r"
         chooseButton.target = self
@@ -167,9 +184,13 @@ final class SolveTool: NSObject, OffAirTool {
         solveButton.action = #selector(solveOrStop)
         modeControl.target = self
         modeControl.action = #selector(chooseMode)
-        modeControl.selectedSegment = context.settings.bool("explain") ? 1 : 0
+        modeControl.addItems(withTitles: WorkbenchActions.all.map(\.localizedName))
+        let saved = context.settings.string("action") ?? (context.settings.bool("explain") ? "explain" : "answer")
+        modeControl.selectItem(at: WorkbenchActions.all.firstIndex { $0.id == saved } ?? 0)
 
-        noteField.placeholderString = Strings.solveNotePlaceholder
+        noteField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        noteField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        noteField.placeholderString = action.id == "custom" ? Strings.taskCustom : Strings.solveNotePlaceholder
         noteField.font = .systemFont(ofSize: 13)
         noteField.lineBreakMode = .byTruncatingTail
         noteField.usesSingleLineMode = true
@@ -185,153 +206,218 @@ final class SolveTool: NSObject, OffAirTool {
         scroll.borderType = .noBorder
         scroll.autohidesScrollers = true
 
-        dropView.onImage = { [weak self] image in self?.setImage(image) }
-        dropView.onReject = { [weak self] in self?.showNotice(Strings.solveImageUnreadable) }
+        dropView.onDrop = { [weak self] board in self?.read(board) ?? false }
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey(_:)),
+                                               name: NSWindow.didBecomeKeyNotification, object: nil)
         showDestination()
         updateControls()
     }
 
-    func makeView() -> NSView {
-        let container = NSView()
-        dropView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
-        noteField.translatesAutoresizingMaskIntoConstraints = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        dropView.addSubview(imageView)
-        dropView.addSubview(placeholderLabel)
-        NSLayoutConstraint.activate([
-            imageView.topAnchor.constraint(equalTo: dropView.topAnchor, constant: 6),
-            imageView.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 6),
-            imageView.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -6),
-            imageView.bottomAnchor.constraint(equalTo: dropView.bottomAnchor, constant: -6),
-            placeholderLabel.centerYAnchor.constraint(equalTo: dropView.centerYAnchor),
-            placeholderLabel.leadingAnchor.constraint(equalTo: dropView.leadingAnchor, constant: 18),
-            placeholderLabel.trailingAnchor.constraint(equalTo: dropView.trailingAnchor, constant: -18),
-        ])
-
-        let spacer1 = NSView()
-        spacer1.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer1.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let row1 = NSStackView(views: [chooseButton, pasteButton, cameraButton, takePhotoButton, spacer1, modeControl])
-        row1.orientation = .horizontal
-        row1.alignment = .centerY
-        row1.spacing = 8
-        row1.translatesAutoresizingMaskIntoConstraints = false
-
-        let spacer2 = NSView()
-        spacer2.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        spacer2.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let row3 = NSStackView(views: [clearButton, spacer2, solveButton])
-        row3.orientation = .horizontal
-        row3.alignment = .centerY
-        row3.spacing = 8
-        row3.translatesAutoresizingMaskIntoConstraints = false
-
-        container.addSubview(dropView)
-        container.addSubview(row1)
-        container.addSubview(noteField)
-        container.addSubview(row3)
-        container.addSubview(scroll)
-        NSLayoutConstraint.activate([
-            dropView.topAnchor.constraint(equalTo: container.topAnchor, constant: 14),
-            dropView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            dropView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            dropView.heightAnchor.constraint(equalToConstant: 180),
-            row1.topAnchor.constraint(equalTo: dropView.bottomAnchor, constant: 10),
-            row1.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            row1.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            noteField.topAnchor.constraint(equalTo: row1.bottomAnchor, constant: 8),
-            noteField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            noteField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            row3.topAnchor.constraint(equalTo: noteField.bottomAnchor, constant: 8),
-            row3.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            row3.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            scroll.topAnchor.constraint(equalTo: row3.bottomAnchor, constant: 8),
-            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
-        ])
-        return container
+    @objc private func windowBecameKey(_ notification: Notification) {
+        if let window = notification.object as? NSWindow, window === transcript.window { showDestination() }
     }
 
-    var preferredFirstResponder: NSView? { noteField }
+    var preferredFirstResponder: NSView? { isCompact ? noteField : table }
 
-    /// The service and the model may have changed in the settings since the tool was last in front.
     func activate() { showDestination() }
 
-    /// Not in front any more: stop the camera. An answer already asked for may finish.
-    func deactivate() { stopCamera() }
+    func deactivate() {
+        isSelecting = false
+        regionToken += 1
+        context.screen?.cancel()
+        cancelImport()
+        stopAnswer()
+        stopCamera()
+        destinationTask?.cancel()
+    }
 
     func menuItems() -> [NSMenuItem] {
         let choose = NSMenuItem(title: Strings.solveChooseImage, action: #selector(chooseImage), keyEquivalent: "o")
         choose.target = self
         let clear = NSMenuItem(title: Strings.solveNewQuestion, action: #selector(clearQuestion), keyEquivalent: "k")
         clear.target = self
-        return [choose, clear]
+        let paste = NSMenuItem(title: Strings.solvePaste, action: #selector(pasteImage), keyEquivalent: "v")
+        paste.keyEquivalentModifierMask = [.command, .shift]
+        paste.target = self
+        let region = NSMenuItem(title: Strings.taskRegion, action: #selector(captureRegion), keyEquivalent: "1")
+        region.target = self
+        region.keyEquivalentModifierMask = [.command, .shift]
+        for (entry, symbol) in [(region, "viewfinder"), (choose, "folder"), (paste, "doc.on.clipboard"), (clear, "trash")] {
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
+        return [region, choose, paste, clear]
     }
 
-    // MARK: The picture
+    // MARK: Import
 
-    func setImage(_ image: QuestionImage) {
-        cancelAnswer()
+    @objc func captureRegion() {
+        guard !isAnswering, !isImporting, !isSelecting, !isCapturingPhoto else { return }
+        guard let screen = context.screen else { showNotice(Strings.taskRegionOS); return }
         stopCamera()
-        self.image = image
-        imageView.image = image.preview
-        imageView.isHidden = false
-        placeholderLabel.isHidden = true
-        transcript.string = ""
-        showDestination()
+        isSelecting = true
+        regionToken += 1
+        let token = regionToken
         updateControls()
+        screen.select { [weak self] result in
+            guard let self, self.isSelecting, token == self.regionToken else { return }
+            self.isSelecting = false
+            self.holdUntil = Date().addingTimeInterval(6)
+            switch result {
+            case .success(let image):
+                if let picture = QuestionImage.jpeg(image) {
+                    self.addPicture(picture, name: Strings.taskRegion)
+                } else { self.showNotice(Strings.taskRegionError) }
+            case .failure(.permission): self.showNotice(Strings.taskPermission)
+            case .failure(.unavailable): self.showNotice(Strings.taskRegionOS)
+            case .failure(.capture): self.showNotice(Strings.taskRegionError)
+            case .failure(.cancelled): break
+            }
+            self.updateControls()
+        }
     }
 
-    @objc func clearQuestion() {
-        cancelAnswer()
-        stopCamera()
-        image = nil
-        imageView.image = nil
-        imageView.isHidden = true
-        placeholderLabel.isHidden = false
-        noteField.stringValue = ""
-        transcript.string = ""
-        showDestination()
-        updateControls()
-    }
 
     @objc func chooseImage() {
-        guard !isAnswering else { return }
+        guard !isAnswering, !isImporting, !isSelecting else { return }
         stopCamera()
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image, .pdf, .plainText]
+        panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         context.surface.present(panel) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            guard let image = QuestionImage.load(from: url) else {
-                self?.showNotice(Strings.solveImageUnreadable)
-                return
-            }
-            self?.setImage(image)
+            guard response == .OK else { return }
+            self?.load(panel.urls.map(SolveImport.Source.file))
         }
     }
 
     @objc func pasteImage() {
-        guard !isAnswering else { return }
-        guard let image = QuestionImage.from(pasteboard: NSPasteboard.general) else {
-            NSSound.beep()
-            showNotice(Strings.solveImageUnreadable)
-            return
-        }
-        setImage(image)
+        guard !isAnswering, !isImporting, !isSelecting else { return }
+        _ = read(.general)
     }
+
+    @discardableResult
+    func read(_ board: NSPasteboard) -> Bool {
+        guard !isAnswering, !isImporting, !isSelecting else { return false }
+        let sources = SolveImport.sources(from: board)
+        guard !sources.isEmpty else { showNotice(Strings.solveImageUnreadable); return false }
+        load(sources)
+        return true
+    }
+
+    func load(_ sources: [SolveImport.Source]) {
+        guard !isAnswering, !isImporting, !isSelecting, !sources.isEmpty else { return }
+        stopCamera()
+        let initial = SolveImport(existing: batch.items, splitQuestions: isQuestion)
+        importing = Task { [weak self] in
+            var result = initial
+            await result.read(sources)
+            guard !Task.isCancelled, let self else { return }
+            self.importing = nil
+            self.add(result)
+        }
+        updateControls()
+    }
+
+    private func cancelImport() {
+        importing?.cancel()
+        importing = nil
+    }
+
+    func setImage(_ picture: QuestionImage) { addPicture(picture, name: Strings.batchPhoto) }
+
+    private func addPicture(_ picture: QuestionImage, name: String) {
+        guard !isAnswering, !isImporting, !isSelecting else { return }
+        stopCamera()
+        var result = SolveImport(existing: batch.items)
+        result.add(.picture(picture, name: name))
+        add(result)
+    }
+
+    private func add(_ result: SolveImport) {
+        holdUntil = Date().addingTimeInterval(6)
+        let first = batch.items.count
+        batch.items += result.inputs.map { SolveItem(input: $0) }
+        feedback.stringValue = ""
+        if !result.inputs.isEmpty {
+            table.reloadData()
+            select(first)
+        }
+        if result.full {
+            showNotice(Strings.batchFull)
+        } else if result.skipped > 0 {
+            showNotice(Strings.batchSkipped(result.skipped))
+        } else if autoButton.state == .on {
+            run(Array(first..<batch.items.count))
+        }
+        updateControls()
+    }
+
+    var canGroup: Bool {
+        let indexes = table.selectedRowIndexes
+        return (2...4).contains(indexes.count) && indexes.allSatisfy {
+            batch.items.indices.contains($0) && batch.items[$0].state == .waiting && batch.items[$0].input.images.count == 1
+        }
+    }
+
+    @objc private func groupPictures() {
+        let indices = table.selectedRowIndexes
+        guard !isAnswering, !isImporting, canGroup, let first = indices.first else { return }
+        let images = indices.flatMap { batch.items[$0].input.images }
+        let names = indices.map { batch.items[$0].input.title }.joined(separator: " + ")
+        selectedIndex = nil
+        for index in indices.reversed() { batch.items.remove(at: index) }
+        batch.items.insert(SolveItem(input: .group(images, name: names)), at: first)
+        table.reloadData()
+        select(first)
+    }
+
+    @objc private func flipPage() {
+        guard let count = selected?.input.images.count, count > 1 else { return }
+        pageIndex = (pageIndex + 1) % count
+        imageView.image = image?.preview
+        updateControls()
+    }
+
+    @objc private func previousItem() { select((selectedIndex ?? 0) - 1, user: true) }
+    @objc private func nextItem() { select((selectedIndex ?? 0) + 1, user: true) }
+
+    @objc private func removeSelected() {
+        guard let index = selectedIndex, !isAnswering, !isImporting else { return }
+        stopCamera()
+        selectedIndex = nil
+        let indices = table.selectedRowIndexes
+        if indices.isEmpty { batch.items.remove(at: index) }
+        else { for row in indices.reversed() { batch.items.remove(at: row) } }
+        table.reloadData()
+        feedback.stringValue = ""
+        if batch.items.isEmpty { renderSelection() } else { select(min(index, batch.items.count - 1)) }
+    }
+
+    @objc func clearQuestion() {
+        isSelecting = false
+        regionToken += 1
+        context.screen?.cancel()
+        cancelImport()
+        stopAnswer()
+        stopCamera()
+        selectedIndex = nil
+        batch.items = []
+        table.reloadData()
+        autoButton.state = .off
+        noteField.stringValue = ""
+        feedback.stringValue = ""
+        renderSelection()
+    }
+
+    // MARK: Camera
 
     @objc func toggleCamera() {
         if isCameraOn { stopCamera() } else { startCamera() }
     }
 
     private func startCamera() {
-        guard !isAnswering, !isCameraOn, !isStartingCamera, !isCapturingPhoto else { return }
+        guard !isAnswering, !isImporting, !isCameraOn, !isStartingCamera, !isCapturingPhoto else { return }
         cameraToken += 1
         let token = cameraToken
         isStartingCamera = true
@@ -341,7 +427,7 @@ final class SolveTool: NSObject, OffAirTool {
             self.isStartingCamera = false
             switch result {
             case .success:
-                // The live picture covers an earlier picture until a photo replaces it or the camera stops.
+                // The live picture covers an earlier picture until a photo is added or the camera stops.
                 self.isCameraOn = true
                 self.showCameraPreview()
                 self.cameraButton.title = Strings.solveStopCamera
@@ -370,7 +456,8 @@ final class SolveTool: NSObject, OffAirTool {
         }
         preview.isHidden = false
         imageView.isHidden = true
-        placeholderLabel.isHidden = true
+        placeholderView?.isHidden = true
+        questionScroll.isHidden = true
     }
 
     private func stopCamera() {
@@ -382,13 +469,7 @@ final class SolveTool: NSObject, OffAirTool {
         camera.previewView.isHidden = true
         cameraButton.title = Strings.solveCamera
         takePhotoButton.isHidden = true
-        if image != nil {
-            imageView.isHidden = false
-            placeholderLabel.isHidden = true
-        } else {
-            imageView.isHidden = true
-            placeholderLabel.isHidden = false
-        }
+        updatePreview()
         updateControls()
     }
 
@@ -410,135 +491,18 @@ final class SolveTool: NSObject, OffAirTool {
         }
     }
 
-    // MARK: The answer
-
-    /// While nothing has been asked, the view says where a picture would go.
-    private func showDestination() {
-        guard let destination = context.ai.destination else {
-            transcript.placeholder = Strings.chatNoService
-            return
-        }
-        transcript.placeholder = image == nil
-            ? Strings.solveEmpty(service: destination.service, model: destination.model)
-            : Strings.solveReady(service: destination.service, model: destination.model)
-        Task { [weak self] in
-            guard let self else { return }
-            if await self.context.ai.status() == .missingKey { self.transcript.placeholder = Strings.chatNoKey }
-        }
-    }
-
-    @objc func chooseMode() {
-        context.settings.set(modeControl.selectedSegment == 1, for: "explain")
-    }
-
-    @objc func solveOrStop() {
-        if isAnswering { stopAnswer() } else { solve() }
-    }
-
-    @objc func solve() {
-        guard let image, !isAnswering else {
-            if image == nil { showNotice(Strings.solveNoImage) }
-            return
-        }
-        let note = noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mode = modeControl.selectedSegment == 1 ? Mode.explain : .quick
-        let stream = context.ai.respond(SolveTool.request(for: image, note: note, mode: mode))
-        transcript.string = ""
-        let asked = question
-        setAnswering(Task { [weak self] in
-            var answer = ""
-            var outcome = Outcome.failed(AIError.interrupted)
-            do {
-                for try await event in stream {
-                    guard let self, self.question == asked else { return }
-                    switch event {
-                    case .text(let piece):
-                        answer += piece
-                        self.append(piece, .answer)
-                    case .finished(let finish):
-                        outcome = .finished(finish)
-                    }
-                }
-                // A stream that is cancelled ends without an error.
-                if Task.isCancelled { outcome = .stopped }
-            } catch {
-                outcome = Task.isCancelled || error is CancellationError ? .stopped : .failed(error)
-            }
-            guard let self, self.question == asked else { return }
-            self.finish(answer: answer, outcome)
-        })
-    }
-
-    func stopAnswer() {
-        answering?.cancel()
-    }
-
-    private func cancelAnswer() {
-        question += 1
-        answering?.cancel()
-        setAnswering(nil)
-    }
-
-    private func finish(answer: String, _ outcome: Outcome) {
-        setAnswering(nil)
-        switch outcome {
-        case .finished(let finish):
-            switch finish.reason {
-            case .complete:
-                append("\n", .answer)
-            case .lengthLimit:
-                append("\n" + Strings.chatCutOff + "\n", .notice)
-            case .refused:
-                // What arrived before the service declined is not an answer.
-                transcript.string = ""
-                append(Strings.chatRefused + "\n", .notice)
-            }
-        case .stopped:
-            if answer.isEmpty {
-                transcript.string = ""
-                showDestination()
-            } else {
-                append("\n", .answer)
-            }
-        case .failed(let error):
-            transcript.string = ""
-            append(Strings.describe(error) + "\n", .notice)
-        }
-    }
-
-    private func setAnswering(_ task: Task<Void, Never>?) {
-        answering = task
-        updateControls()
-    }
-
-    /// While an answer is on its way, the button stops it. With no picture, or while the camera is live,
-    /// there is nothing to send. Starting over stays available and cancels an answer or the camera.
-    private func updateControls() {
-        let answering = isAnswering
-        let cameraBusy = isStartingCamera || isCapturingPhoto
-        let ready = !answering && !cameraBusy
-        chooseButton.isEnabled = ready
-        pasteButton.isEnabled = ready
-        noteField.isEnabled = ready
-        modeControl.isEnabled = ready
-        cameraButton.isEnabled = ready
-        takePhotoButton.isEnabled = ready && isCameraOn
-        clearButton.isEnabled = true
-        solveButton.title = answering ? Strings.solveStop : Strings.solveAction
-        solveButton.isEnabled = answering || (ready && image != nil && !isCameraOn)
-    }
-
-    // MARK: Writing
-
-    private func showNotice(_ text: String) {
-        if (transcript.textStorage?.length ?? 0) > 0 { append("\n", .notice) }
-        append(text + "\n", .notice)
-    }
-
     private func append(_ text: String, _ style: Style) {
         guard let storage = transcript.textStorage else { return }
         let atEnd = transcript.visibleRect.maxY >= transcript.bounds.maxY - 4
+        let before = storage.length
         storage.append(NSAttributedString(string: text, attributes: attributes(style)))
+        // A short first line is the answer. Longer explanations stay at reading size.
+        if style == .answer, before < 160, isQuestion {
+            let first = (storage.string as NSString).lineRange(for: NSRange(location: 0, length: 0))
+            let large = first.length <= 90
+            storage.addAttribute(.font, value: NSFont.systemFont(ofSize: large ? (isCompact ? 23 : 28) : 16,
+                                                                 weight: large ? .semibold : .medium), range: first)
+        }
         transcript.needsDisplay = true
         if atEnd { transcript.scrollToEndOfDocument(nil) }
     }
@@ -548,7 +512,7 @@ final class SolveTool: NSObject, OffAirTool {
         paragraph.lineSpacing = 3
         switch style {
         case .answer:
-            return [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph]
+            return [.font: NSFont.systemFont(ofSize: isCompact ? 14 : 16), .foregroundColor: NSColor.white, .paragraphStyle: paragraph]
         case .notice:
             return [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph]
         }
@@ -564,11 +528,346 @@ final class SolveTool: NSObject, OffAirTool {
         }
     }
 
-    static func request(for image: QuestionImage, note: String, mode: Mode) -> AIRequest {
-        let instructions = mode == .quick ? quickInstructions : explainInstructions
-        let prompt = mode == .quick ? "Solve this question. Give the answer first." : "Solve this question and explain the steps."
-        let text = note.isEmpty ? prompt : prompt + "\n" + note
-        let message = AIMessage(role: .user, parts: [.image(image.data, mediaType: image.mediaType), .text(text)])
-        return AIRequest(instructions: instructions, messages: [message], preference: mode == .quick ? .fast : .balanced)
+    // MARK: Queue and answers
+
+    @objc private func toggleOptions() {
+        guard let row = optionsRow else { return }
+        row.isHidden.toggle()
+        optionsHeight?.constant = row.isHidden ? 0 : 30
+        optionButton.style = row.isHidden ? .quiet : .secondary
+    }
+
+    @objc private func openSettings() { context.ai.showSettings() }
+
+    @objc func chooseMode() {
+        context.settings.set(action.id, for: "action")
+        if action.id == "custom" && optionsRow?.isHidden == true { toggleOptions() }
+        noteField.placeholderString = action.id == "custom" ? Strings.taskCustom : Strings.solveNotePlaceholder
+        autoButton.state = .off
+        feedback.stringValue = ""
+        updatePlaceholder()
+        updateControls()
+    }
+
+    @objc private func toggleAuto() {
+        feedback.textColor = .secondaryLabelColor
+        feedback.stringValue = autoButton.state == .on ? Strings.batchAutoHint : ""
+    }
+
+    @objc func solveOrStop() {
+        if isAnswering { stopAnswer() } else { solve() }
+    }
+
+    @objc func solve() {
+        guard !batch.items.isEmpty else { showNotice(Strings.solveNoImage); return }
+        if batch.items.count == 1 { run([0]); return }
+        let pending = batch.pending
+        run(pending.isEmpty ? batch.failed : pending)
+    }
+
+    @objc private func redo() {
+        if let selectedIndex { run([selectedIndex]) }
+    }
+
+    private func run(_ indices: [Int]) {
+        guard !indices.isEmpty, !isAnswering, !isImporting, !isStartingCamera, !isCameraOn, !isCapturingPhoto else { return }
+        let note = noteField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isSelecting else { return }
+        if action.id == "custom" && note.isEmpty { showNotice(Strings.taskCustom); return }
+        let selectedAction = action
+        let ai = context.ai
+        let destination = ai.destination
+        guard destination?.service == lastDestination?.service, destination?.model == lastDestination?.model else {
+            showDestination()
+            autoButton.state = .off
+            showNotice(Strings.batchChanged)
+            return
+        }
+        feedback.stringValue = ""
+        followActive = true
+        answering = Task { [weak self] in
+            for index in indices {
+                guard !Task.isCancelled, let self else { return }
+                // A settings change must not silently redirect the rest of an approved batch.
+                guard ai.destination?.service == destination?.service, ai.destination?.model == destination?.model else {
+                    self.showDestination()
+                    self.showNotice(Strings.batchChanged)
+                    self.autoButton.state = .off
+                    break
+                }
+                self.activeIndex = index
+                self.batch.items[index].start()
+                self.batch.items[index].taskName = selectedAction.localizedName
+                if self.followActive { self.select(index) }
+                self.refresh(index)
+                let request = Self.request(for: self.batch.items[index].input, note: note, action: selectedAction)
+                var pause = false
+                do {
+                    stream: for try await event in ai.respond(request) {
+                        guard !Task.isCancelled else { return }
+                        switch event {
+                        case .text(let piece):
+                            self.batch.items[index].answer += piece
+                            if index == self.selectedIndex { self.append(piece, .answer) }
+                        case .finished(let finish):
+                            self.batch.items[index].finish(finish.reason)
+                            break stream
+                        }
+                    }
+                    guard !Task.isCancelled else { return }
+                    if self.batch.items[index].state == .answering { throw AIError.interrupted }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self.batch.items[index].fail(Strings.describe(error))
+                    pause = SolveBatch.shouldPause(after: error)
+                }
+                self.activeIndex = nil
+                if pause {
+                    self.autoButton.state = .off
+                    self.select(index)
+                }
+                self.refresh(index)
+                if pause { break }
+                await Task.yield()
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.answering = nil
+            self.holdUntil = Date().addingTimeInterval(8)
+            self.updateControls()
+        }
+        updateControls()
+    }
+
+    func stopAnswer() {
+        answering?.cancel()
+        answering = nil
+        if let index = activeIndex {
+            activeIndex = nil
+            batch.items[index].state = .stopped
+            refresh(index)
+        }
+        updateControls()
+    }
+
+    static func request(for input: SolveItem.Input, note: String, action: AIAction) -> AIRequest {
+        if case .text(let text) = input { return action.request(text: text, note: note) }
+        let parts = input.images.map { AIMessage.Part.image($0.data, mediaType: $0.mediaType) }
+        return action.request(images: parts, note: note)
+    }
+
+    // MARK: Selection and progress
+
+    func select(_ index: Int, user: Bool = false) {
+        guard batch.items.indices.contains(index) else { return }
+        if user { followActive = index == activeIndex }
+        selectedIndex = index
+        pageIndex = 0
+        if !isCompact && (!user || !table.selectedRowIndexes.contains(index)) && (table.selectedRow != index || table.numberOfSelectedRows != 1) {
+            table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            table.scrollRowToVisible(index)
+        }
+        renderSelection()
+    }
+
+    private func refresh(_ index: Int) {
+        if !isCompact { table.reloadData(forRowIndexes: IndexSet(integer: index), columnIndexes: IndexSet(integer: 0)) }
+        if selectedIndex == index { renderSelection() } else { updateControls() }
+    }
+
+    private func updatePreview() {
+        if isCompact {
+            let previewing = image != nil && selected?.state == .waiting
+            imageView.isHidden = !previewing
+            scroll.isHidden = previewing
+            return
+        }
+        imageView.isHidden = isCameraOn || image == nil
+        placeholderView?.isHidden = isCameraOn || selected != nil
+        questionScroll.isHidden = isCameraOn || selected == nil || image != nil
+    }
+
+    private func renderSelection() {
+        imageView.image = image?.preview
+        thumb.image = imageView.image
+        questionText.string = ""
+        if case .text(let text) = selected?.input {
+            questionText.setPlainText(text)
+            questionText.scrollToBeginningOfDocument(nil)
+        }
+        updatePreview()
+        transcript.string = ""
+        if let item = selected {
+            if !item.answer.isEmpty { append(item.answer + (item.state == .answering ? "" : "\n"), .answer) }
+            if !item.notice.isEmpty { append(item.notice + "\n", .notice) }
+        }
+        transcript.scrollToBeginningOfDocument(nil)
+        updatePlaceholder()
+        updateControls()
+    }
+
+    private var missingKey = false
+    private func showDestination() {
+        destinationTask?.cancel()
+        missingKey = false
+        let ai = context.ai
+        if let lastDestination, lastDestination.service != ai.destination?.service || lastDestination.model != ai.destination?.model {
+            autoButton.state = .off
+        }
+        lastDestination = ai.destination
+        destinationLabel.stringValue = ai.destination.map { "\($0.service) · \($0.model)" } ?? Strings.chatNoService
+        updatePlaceholder()
+        destinationTask = Task { [weak self] in
+            let status = await ai.status()
+            guard !Task.isCancelled, let self else { return }
+            self.missingKey = status == .missingKey
+            self.updatePlaceholder()
+        }
+    }
+
+    private func updatePlaceholder() {
+        guard let destination = context.ai.destination else {
+            transcript.placeholder = Strings.chatNoService
+            return
+        }
+        if selected?.state == .answering {
+            transcript.placeholder = Strings.batchAnswering
+        } else if missingKey {
+            transcript.placeholder = Strings.chatNoKey
+        } else if isCompact || !isQuestion {
+            transcript.placeholder = selected == nil ? Strings.taskInput + "\n" + destinationLabel.stringValue
+                : Strings.solveReady(service: destination.service, model: destination.model)
+        } else {
+            transcript.placeholder = selected == nil
+                ? Strings.solveEmpty(service: destination.service, model: destination.model)
+                : Strings.solveReady(service: destination.service, model: destination.model)
+        }
+        if isCompact && selected == nil && !missingKey {
+            transcript.placeholder = ""
+        }
+        hintButton.isHidden = selected != nil || isImporting || isSelecting || missingKey || !transcript.string.isEmpty
+        transcript.needsDisplay = true
+    }
+
+    private func showNotice(_ text: String) {
+        feedback.textColor = .systemOrange
+        feedback.stringValue = text
+        if transcript.string.isEmpty {
+            hintButton.isHidden = true
+            append(text + "\n", .notice)
+        }
+    }
+
+    func updateControls() {
+        let ready = !isAnswering && !isImporting && !isSelecting && !isStartingCamera && !isCapturingPhoto
+        for control in [chooseButton, pasteButton, cameraButton, regionButton, autoButton, noteField, modeControl] as [NSControl] {
+            control.isEnabled = ready
+        }
+        modeControl.isEnabled = ready && plugin == nil
+        dropView.acceptsDrop = ready
+        takePhotoButton.isEnabled = ready && isCameraOn
+        removeButton.isEnabled = ready && !isCameraOn && selected != nil
+        clearButton.isEnabled = selected != nil || !ready || isCameraOn
+        let count = batch.items.count
+        let pending = batch.pending
+        let failed = batch.failed
+        let done = batch.items.filter { $0.state == .complete }.count
+        let review = batch.items.filter { $0.state.needsReview }.count
+        blankLabel.isHidden = count > 0
+        groupButton.isEnabled = ready && !isCameraOn && canGroup
+        let images = selected?.input.images.count ?? 0
+        pageButton.isHidden = images < 2
+        pageButton.title = "\(pageIndex + 1)/\(images) ›"
+        previousButton.isEnabled = (selectedIndex ?? 0) > 0
+        nextButton.isEnabled = (selectedIndex ?? 0) + 1 < count
+        autoButton.title = isCompact ? Strings.taskAutoShort : (isQuestion ? Strings.batchAuto : Strings.taskAuto)
+        progress.maxValue = Double(max(1, count))
+        progress.review = review
+        progress.doubleValue = Double(done + review)
+        summary.stringValue = isImporting ? Strings.batchReading : Strings.batchProgress(done, count, review)
+        let resultName = isQuestion ? Strings.batchAnswer : Strings.taskResult
+        resultTitle.stringValue = isSelecting ? Strings.taskRegion : isImporting ? Strings.batchReading :
+            selected?.state == .answering ? Strings.batchAnswering : selected == nil ? Strings.taskReady : resultName
+        if isImporting || isAnswering || isSelecting { loading.startAnimation(nil) } else { loading.stopAnimation(nil) }
+        thumb.isHidden = image == nil || selected?.state == .waiting
+        hintButton.isHidden = selected != nil || isImporting || isSelecting || missingKey || !transcript.string.isEmpty
+        hintButton.title = isQuestion ? Strings.taskCaptureQuestion : Strings.taskRegion
+        hintButton.isEnabled = ready
+        if isCompact {
+            solveButton.isHidden = selected == nil || (!isAnswering && pending.isEmpty && failed.isEmpty && count > 1)
+            previousButton.isHidden = count < 2
+            nextButton.isHidden = count < 2
+            sourceLabel.stringValue = selected.map { String($0.input.title.prefix(128).prefix { !$0.isNewline }) } ?? destinationLabel.stringValue
+        } else {
+            groupButton.isHidden = batch.items.filter { $0.state == .waiting && $0.input.images.count == 1 }.count < 2
+            redoButton.isHidden = count < 2
+            sourceLabel.stringValue = selected == nil ? Strings.taskTip : isQuestion ? Strings.taskQuestion : Strings.taskOriginal
+        }
+        answerLabel.stringValue = selectedIndex.map { index in
+            let item = batch.items[index]
+            let name = isCompact ? item.input.title : item.taskName.isEmpty ? resultName : item.taskName
+            return "\(index + 1)/\(count)  ·  \(item.state.label)  ·  " + String(name.prefix(100).prefix { !$0.isNewline })
+        } ?? resultName
+        if isCompact { answerLabel.stringValue = count > 1 ? "\((selectedIndex ?? 0) + 1)/\(count)" : "" }
+        redoButton.isEnabled = ready && !isCameraOn && selected?.state != .waiting
+        copyButton.isEnabled = selected?.answer.isEmpty == false && selected?.state != .answering
+        copyAllButton.isEnabled = ready && batch.items.contains { !$0.answer.isEmpty }
+        exportButton.isEnabled = ready && count > 0
+        if isAnswering {
+            solveButton.title = Strings.solveStop
+        } else if !pending.isEmpty {
+            let start = batch.items.contains { $0.state == .stopped } ? Strings.batchResume : (isQuestion ? Strings.solveAction : Strings.taskStart)
+            solveButton.title = "\(start) (\(pending.count))"
+        } else if count == 1 {
+            solveButton.title = Strings.batchRedo
+        } else if !failed.isEmpty {
+            solveButton.title = "\(Strings.batchRetry) (\(failed.count))"
+        } else {
+            solveButton.title = count == 0 ? (isQuestion ? Strings.solveAction : Strings.taskStart) : Strings.batchComplete
+        }
+        let rerun = pending.isEmpty && count > 0
+        let icon = isAnswering ? "stop.fill" : !rerun ? "play.fill" : count > 1 && failed.isEmpty ? "checkmark" : "arrow.clockwise"
+        solveButton.configure(icon, style: isCompact && rerun && !isAnswering ? .quiet : .primary,
+                              iconOnly: isCompact && rerun && !isAnswering)
+        solveButton.isEnabled = isAnswering || (ready && !isCameraOn && (!pending.isEmpty || !failed.isEmpty || count == 1))
+    }
+
+    // MARK: Explicit output only
+
+    @objc private func copyAnswer() {
+        if let selected, selected.state != .answering { copy(selected.answer) }
+    }
+
+    @objc private func copyAll() {
+        guard !isAnswering else { return }
+        copy(batch.answerKey)
+    }
+
+    private func copy(_ text: String) {
+        guard !text.isEmpty else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        if board.setString(text, forType: .string) {
+            feedback.textColor = .secondaryLabelColor
+            feedback.stringValue = Strings.batchCopied
+        }
+    }
+
+    @objc private func exportCSV() {
+        guard !isAnswering, !isImporting, !batch.items.isEmpty else { return }
+        stopCamera()
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "OffAir.csv"
+        let data = batch.csv
+        context.surface.present(panel) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            do {
+                try data.write(to: url, options: .atomic)
+                self.feedback.textColor = .secondaryLabelColor
+                self.feedback.stringValue = Strings.batchSaved
+            } catch {
+                self.showNotice(Strings.batchSaveFailed)
+            }
+        }
     }
 }

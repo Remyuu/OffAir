@@ -12,7 +12,7 @@ enum Strings {
         return pick.flatMap(Language.init(rawValue:)) ?? .en
     }()
 
-    private static func tr(_ en: String, _ zh: String, _ ja: String) -> String {
+    static func tr(_ en: String, _ zh: String, _ ja: String) -> String {
         switch language {
         case .en: return en
         case .zh: return zh
@@ -159,6 +159,25 @@ enum Strings {
     // Tools. The app's own two keep the wording they always had; any other tool is named by its manifest.
     static let tool = tr("Tool", "工具", "ツール")
     static let tipTools = tr("Switch tool", "切换工具", "ツールを切り替え")
+    static let islandTools = tr("Switch Tool", "岛内切换", "ノッチ内")
+    static let workspace = tr("Main Window", "主窗口", "メイン画面")
+    static let closeTools = tr("Close tool picker", "收起工具面板", "ツール一覧を閉じる")
+    static let paletteStore = tr("Plugins", "插件商店", "ストア")
+    static let paletteUsage = tr("Usage", "用量", "使用量")
+    static let islandOptions = tr("Island Settings", "灵动岛设置", "ノッチの設定")
+    static let windowOptions = tr("Window Settings", "窗口设置", "ウインドウの設定")
+    static let toolActions = tr("Tool Actions", "工具操作", "ツールの操作")
+
+    /// Keep the smallest island legible. Tooltips and VoiceOver use the full names.
+    static func paletteName(_ tool: ToolManifest) -> String {
+        switch tool.id {
+        case "web": return tr("Web", "网页", "Web")
+        case "solve": return tr("Workbench", "AI 工作台", "AI タスク")
+        case "translate": return tr("Translate", "语音翻译", "音声翻訳")
+        case "interview": return tr("Interview", "面试问答", "面接支援")
+        default: return tool.localizedName
+        }
+    }
 
     static func tipShow(_ tool: ToolManifest) -> String {
         switch tool.id {
@@ -196,55 +215,149 @@ enum Strings {
     static let chatNoService = tr("No service is set up.", "还没有可用的服务。", "利用できるサービスがありません。")
     static let chatRefused = tr("The service declined to answer this.", "服务拒绝回答这个问题。", "サービスがこの質問への回答を断りました。")
     static let chatCutOff = tr("The answer was cut off at the length limit.", "回答达到长度上限，被截断了。", "回答は長さの上限で打ち切られました。")
-    // Question Helper
-    static let solveImagePlaceholder = tr("Drop a picture of a question here, paste one, or use the camera.",
-                                          "把题目照片拖到这里、粘贴一张，或用摄像头拍一张。",
-                                          "問題の写真をここにドロップ、ペースト、またはカメラで撮影してください。")
-    static let solveChooseImage = tr("Choose Image…", "选择图片…", "画像を選択…")
-    static let solvePaste = tr("Paste", "粘贴", "ペースト")
+    // AI workbench
+    static let taskOptions = tr("Instructions and automation", "备注与自动处理", "指示と自動実行")
+    static let taskQuestion = tr("Question", "原题", "問題")
+    static let taskOriginal = tr("Source", "原文", "原文")
+    static let taskReady = tr("Ready", "就绪", "準備完了")
+    static let taskCaptureQuestion = tr("Capture a question   ⇧⌘1", "框选题目   ⇧⌘1", "問題を選択   ⇧⌘1")
+    static let taskTranslation = tr("Translate into English unless another target is specified.", "请翻译为中文，另有目标语言要求时以要求为准。", "指定がなければ日本語に翻訳してください。")
+    static let taskSummary = tr("Summarize in English.", "请用中文概括要点并列出待办。", "日本語で要約し、タスクを列挙してください。")
+    static let taskCustom = tr("Enter a task to apply to every item", "输入要对每项执行的任务", "各項目への指示を入力")
+    static let taskStart = tr("Run", "开始处理", "実行")
+    static let taskResult = tr("Result", "结果", "結果")
+    static let taskAuto = tr("Auto-run on import", "导入后自动处理", "追加時に自動実行")
+    static let taskAutoShort = tr("Auto", "自动", "自動")
+    static let taskRegion = tr("Select Area", "截取选区", "範囲を選択")
+    static let taskRegionError = tr("Could not capture the selected area.", "无法截取该选区。", "範囲を取得できません。")
+    static let taskPermission = tr("Allow screen recording in System Settings to capture an area.", "请在系统设置中允许录屏，再截取选区。", "システム設定で画面収録を許可してください。")
+    static let taskRegionOS = tr("Area capture requires macOS 14 or later.", "选区截图需要 macOS 14 或更新版本。", "範囲の取得には macOS 14 以降が必要です。")
+    static let taskSelectHint = tr("Drag to capture an area. Escape cancels.", "拖动框选要截取的区域，按 Esc 取消", "ドラッグで範囲を選択、Esc でキャンセル")
+    static let taskShortcut = tr("Global Area Shortcut  ⇧⌘1", "全局选区快捷键  ⇧⌘1", "範囲選択ショートカット  ⇧⌘1")
+    static let taskConflict = tr("Shortcut unavailable", "快捷键不可用", "ショートカットを使用できません")
+    static let taskPrevious = tr("Previous item", "上一项", "前へ")
+    static let taskNext = tr("Next item", "下一项", "次へ")
+    static let taskAttach = tr("Combine images", "多图合并", "画像をまとめる")
+    static let taskGroupHint = tr("Select 2–4 queued pictures to send as one request.", "选择 2–4 张待处理的图片，合为一次请求。", "待機中の画像を2〜4枚選択して1件にまとめます。")
+    static let taskGroup = tr("Image group", "组合图片", "画像グループ")
+    static let taskPage = tr("Next image", "切换图片", "次の画像")
+    static let taskPaste = tr("Paste", "粘贴", "貼り付け")
+    static let taskInput = tr("Paste or select an area. Choose a task before importing.", "选好任务，再粘贴内容或截取选区。", "タスクを選んでから貼り付けるか範囲を選択します。")
+    static let taskTip = tr("Images, PDF, TXT or pasted text", "支持图片、PDF、TXT 或粘贴文本", "画像、PDF、TXT、テキストに対応")
+    static let solveImagePlaceholder = tr("Drop images, PDFs or TXT files here.\nPaste a list or take a photo.",
+                                          "把图片、PDF 或 TXT 拖到这里\n也可以粘贴题目列表或拍照",
+                                          "画像・PDF・TXT をドロップ\n問題の貼り付けや撮影もできます")
+    static let solveChooseImage = tr("Import…", "导入文件…", "読み込む…")
+    static let solvePaste = taskPaste
     static let solveCamera = tr("Camera", "摄像头", "カメラ")
     static let solveTakePhoto = tr("Take Photo", "拍照", "撮影")
     static let solveStopCamera = tr("Stop Camera", "关闭摄像头", "カメラを停止")
-    static let solveClear = tr("Clear", "清除", "クリア")
-    static let solveNewQuestion = tr("New Question", "新题目", "新しい問題")
-    static let solveAction = tr("Solve", "解答", "解答")
+    static let solveClear = tr("Clear All", "清空", "全消去")
+    static let solveNewQuestion = tr("New Batch", "新建批次", "新しい一括解答")
+    static let solveAction = tr("Start", "开始答题", "解答開始")
     static let solveStop = tr("Stop", "停止", "停止")
-    static let solveQuick = tr("Answer", "直接答案", "答えだけ")
-    static let solveExplain = tr("Explain", "分步讲解", "解説")
-    static let solveNotePlaceholder = tr("Optional: what to solve, or how to answer", "可选：要解什么，或怎么答", "任意：解く内容や答え方")
+    static let solveNotePlaceholder = tr("Instructions for every item (optional)", "统一要求或翻译目标语言（可选）", "全問に共通の指示（任意）")
     static func solveEmpty(service: String, model: String) -> String {
-        tr("Drop, paste or take a picture of a question. It is sent to \(service), model \(model), with your own key. Nothing is saved.",
-           "把题目照片拖进来、粘贴或用摄像头拍一张。图片会用你自己的密钥发给 \(service)（模型 \(model)）。不会保存。",
-           "問題の写真をドロップ、ペースト、またはカメラで撮影してください。画像は自分のキーで \(service)（モデル \(model)）に送られます。保存されません。")
+        tr("Use one line per question or a blank line between longer questions. Each image or PDF page makes one request to \(service) (\(model)).",
+           "短题每行一题，多行题之间留空行。每道文本题、每张图片或每页 PDF 各向 \(service)（\(model)）发送一次请求。",
+           "短い問題は1行ずつ、複数行の問題は空行で区切ります。各問題・画像・PDF の各ページを \(service)（\(model)）へ個別に送信します。")
     }
     static func solveReady(service: String, model: String) -> String {
-        tr("Press Solve to send this picture to \(service), model \(model), with your own key. Nothing is saved.",
-           "按“解答”，这张图片会用你自己的密钥发给 \(service)（模型 \(model)）。不会保存。",
-           "「解答」を押すと、この画像が自分のキーで \(service)（モデル \(model)）に送られます。保存されません。")
+        tr("Start sends the queued items to \(service) (\(model)) one at a time. Your API usage may incur charges.",
+           "开始后会依次发给 \(service)（\(model)）。每次调用可能产生费用。",
+           "開始すると \(service)（\(model)）に順次送信します。API の利用料がかかる場合があります。")
     }
-    static let solveNoImage = tr("Choose a picture of a question first.", "先选一张题目图片。", "まず問題の画像を選んでください。")
-    static let solveImageUnreadable = tr("That file is not a picture.", "这个文件不是图片。", "このファイルは画像ではありません。")
+    static let solveNoImage = tr("Add questions first.", "请先添加题目。", "問題を追加してください。")
+    static let solveImageUnreadable = tr("No readable questions found.", "未读到可用的题目。", "読み込める問題がありません。")
+    static let batchQueue = tr("Queue", "任务队列", "一覧")
+    static let batchBlank = tr("No items yet", "尚未添加内容", "項目はありません")
+    static let batchClipboard = tr("Pasted image", "粘贴的图片", "貼り付けた画像")
+    static let batchPhoto = tr("Photo", "拍摄的题目", "撮影した問題")
+    static let batchRemove = tr("Remove", "移除所选", "削除")
+    static let batchRedo = tr("Run Again", "重新处理", "再実行")
+    static let batchRetry = tr("Retry", "重试未完成项", "再試行")
+    static let batchResume = tr("Resume", "继续", "再開")
+    static let batchCopy = tr("Copy", "复制结果", "コピー")
+    static let batchCopyAll = tr("Copy All", "复制全部结果", "すべてコピー")
+    static let batchCopied = tr("Copied", "已复制", "コピー済み")
+    static let batchExport = tr("Export CSV…", "导出 CSV…", "CSV に書き出す…")
+    static let batchSaved = tr("CSV exported", "已导出 CSV", "CSV を書き出しました")
+    static let batchSaveFailed = tr("Cannot write the CSV file.", "无法写入 CSV 文件。", "CSV を保存できません。")
+    static let batchAuto = tr("Auto-start on import", "导入后自动答题", "追加時に自動解答")
+    static let batchAutoHint = tr("New items go directly to the selected service. API charges may apply.",
+                                  "新题会直接发给所选服务，可能产生 API 费用。",
+                                  "追加した問題を選択中のサービスへ直接送信します。料金がかかる場合があります。")
+    static let batchAnswer = tr("Answer", "答案", "解答")
+    static let batchWaiting = tr("Queued", "待处理", "待機中")
+    static let batchAnswering = tr("Running…", "处理中…", "実行中…")
+    static let batchComplete = tr("Done", "已完成", "完了")
+    static let batchStopped = tr("Stopped", "已停止", "停止中")
+    static let batchFailed = tr("Failed", "失败", "失敗")
+    static let batchRefused = tr("Declined", "拒答", "回答拒否")
+    static let batchTruncated = tr("Cut short", "已截断", "途中終了")
+    static let batchReading = tr("Importing…", "正在导入…", "読み込み中…")
+    static let batchChanged = tr("Service or model changed. Review the destination before resuming.",
+                                 "服务或模型已更改，请核对后继续。", "サービスまたはモデルが変わりました。送信先を確認してから再開してください。")
+    static let batchEmptyAnswer = tr("The model returned an empty answer.", "模型返回了空答案。", "モデルの解答が空です。")
+    static let batchFull = tr("Queue limit reached (500 items or 160 MiB). Remaining items were skipped.",
+                              "队列已达 500 项或 160 MiB 上限，其余内容未导入。",
+                              "上限（500 件または 160 MiB）に達しました。残りは読み込まれませんでした。")
+    static let batchColumns = [tr("No.", "序号", "番号"), tr("Input", "输入内容", "入力"),
+                               tr("Task", "任务", "タスク"), tr("Status", "状态", "状態"), taskResult, tr("Details", "说明", "詳細")]
+    static func batchSkipped(_ n: Int) -> String {
+        tr("Skipped \(n) unreadable items.", "已跳过 \(n) 个无法读取的项目。", "読み込めない \(n) 件をスキップしました。")
+    }
+    static func batchProgress(_ done: Int, _ total: Int, _ review: Int) -> String {
+        let summary = tr("\(done)/\(total) done", "已完成 \(done)/\(total)", "\(done)/\(total) 件完了")
+        return review == 0 ? summary : summary + tr(" · \(review) to review", " · \(review) 待检查", " · 要確認 \(review)")
+    }
     static let solveCameraUnavailable = tr("No camera was found.", "没有找到摄像头。", "カメラが見つかりません。")
     static let solveCameraNotAuthorized = tr("Camera access is not allowed. Allow it in System Settings › Privacy & Security › Camera.",
                                              "没有摄像头权限。请在系统设置 › 隐私与安全性 › 摄像头里允许。",
                                              "カメラへのアクセスが許可されていません。システム設定 › プライバシーとセキュリティ › カメラで許可してください。")
     static let solveCameraFailed = tr("The camera could not start.", "摄像头没能启动。", "カメラを起動できませんでした。")
     static let solvePhotoFailed = tr("The camera did not give a picture.", "摄像头没有给出照片。", "カメラから写真を取得できませんでした。")
-    static let toolsAsk = tr("Tools ask", "工具使用", "ツールが使うサービス")
-    static let keyLabel = tr("Key", "密钥", "キー")
-    static let modelLabel = tr("Model", "模型", "モデル")
-    static let keyPlaceholder = tr("Paste the API key and press Return", "粘贴 API 密钥，然后按回车", "API キーをペーストして Return")
-    static let keyStored = tr("A key is stored in your keychain.", "密钥已存在你的钥匙串里。", "キーはキーチェーンに保存されています。")
-    static let keyMissing = tr("No key yet.", "还没有密钥。", "キーはまだありません。")
+    static let keyLabel = tr("OpenAI API key", "OpenAI API 密钥", "OpenAI API キー")
+    static let modelLabel = tr("GPT model", "GPT 模型", "GPT モデル")
+    static let modelScope = tr("\(OpenAIProvider.suggestedModels.count) models · All AI tools",
+                               "共 \(OpenAIProvider.suggestedModels.count) 款 · 所有 AI 工具共用",
+                               "全 \(OpenAIProvider.suggestedModels.count) 種類 · 全 AI ツール共通")
+    static let keyPlaceholder = tr("Paste your key and press Return to save", "粘贴密钥，按回车保存", "キーをペーストして Return で保存")
+    static let keyStored = tr("Saved in Keychain", "已存入钥匙串", "キーチェーンに保存済み")
+    static let keyMissing = tr("No key saved", "未保存密钥", "キー未保存")
+    static let keyFormat = tr("Enter an OpenAI API key.", "请输入 OpenAI API 密钥。", "OpenAI API キーを入力してください。")
     static let keyUnreadable = tr("The key could not be read from the keychain.", "无法从钥匙串读取密钥。", "キーチェーンからキーを読み出せませんでした。")
     static let removeKey = tr("Remove Key", "移除密钥", "キーを削除")
-    static let checkKey = tr("Check", "检查", "確認")
-    static let checking = tr("Asking the service…", "正在询问服务…", "サービスに問い合わせ中…")
-    static let keyAccepted = tr("The service accepts the key.", "服务接受这个密钥。", "サービスがキーを受け付けました。")
+    static let checkKey = tr("Check key and models", "检查密钥和模型", "キーとモデルを確認")
+    static let checking = tr("Checking with OpenAI…", "正在向 OpenAI 查询…", "OpenAI に確認中…")
+    static func keyAccepted(_ count: Int) -> String {
+        tr("OpenAI lists \(count) of \(OpenAIProvider.suggestedModels.count) models for this key.",
+           "密钥有效，账户支持其中 \(count) 款模型。",
+           "キーは有効です。対応モデルが \(count) 件あります。")
+    }
+    static let modelNotListed = tr("This key doesn’t list the current model. Choose another model.",
+                                   "此密钥未列出当前模型，请换一个可用型号。",
+                                   "このキーの一覧にないモデルです。別のモデルを選んでください。")
+    static let noMatchingModels = tr("OpenAI accepted the key but listed no supported GPT models.",
+                                     "密钥有效，但账户没有列出 OffAir 支持的 GPT 模型。",
+                                     "キーは有効ですが、対応する GPT モデルが見つかりません。")
+    static func modelTitle(_ id: String) -> String {
+        switch id {
+        case "gpt-6.3-astra": return "GPT-6.3 Astra  ·  " + tr("Complex reasoning", "复杂推理", "高度な推論")
+        case "gpt-6.2-sol": return "GPT-6.2 Sol  ·  " + tr("Everyday tasks", "日常通用", "日常の作業")
+        case "gpt-6.1-terra": return "GPT-6.1 Terra  ·  " + tr("Vision and writing", "读图与写作", "画像理解と文章作成")
+        case "gpt-6-luna": return "GPT-6 Luna  ·  " + tr("Low-cost batches", "低成本批量处理", "低コストの一括処理")
+        default:
+            let parts = id.split(separator: "-", maxSplits: 2)
+            guard parts.count == 3 else { return id.uppercased() }
+            let edition = parts[2] == "mini" ? "mini" : parts[2].capitalized
+            return "GPT-\(parts[1]) \(edition)"
+        }
+    }
     static let settingsNote = tr(
-        "Keys are kept in your login keychain and go only to the service they belong to. What you send to a model travels from this Mac straight to that service.",
-        "密钥存在你的登录钥匙串里，只会发给它所属的服务。你发给模型的内容从这台 Mac 直接送到那家服务。",
-        "キーはログインキーチェーンに保存され、そのキーのサービスにだけ送られます。モデルに送る内容は、この Mac からそのサービスへ直接送られます。")
+        "Your key stays in your login keychain. Requests go directly to OpenAI. Model access and charges depend on your API account.",
+        "密钥保存在本机登录钥匙串中。请求直接发送给 OpenAI，可用模型和费用取决于你的 API 账户。",
+        "キーはログインキーチェーンに保存されます。リクエストは OpenAI に直接送信され、利用できるモデルと料金は API アカウントによって異なります。")
 
     /// Why a request to a model failed, in the user's language. A message that comes from the service is passed on as it is.
     static func describe(_ error: Error) -> String {

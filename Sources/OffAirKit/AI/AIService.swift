@@ -9,10 +9,12 @@ public final class AIService {
     public static let shared = AIService()
 
     public let settings: AISettings
+    /// Optional local metering. Disabled for library hosts until they supply a ledger.
+    public var usage: UsageLedger?
     public private(set) var providers: [AIProvider] = []
     /// Where the keys of the API providers are kept. Set by `addAPIProviders(secrets:transport:)`.
     public private(set) var secrets: SecretStore?
-    /// Opens the place where keys are entered and a service is chosen. The host sets this.
+    /// Opens the host's key and model settings.
     public var showSettings: (() -> Void)?
 
     public init(settings: AISettings = AISettings()) {
@@ -28,10 +30,9 @@ public final class AIService {
         }
     }
 
-    /// Adds the two services that are reached with a key of the user's own: the Claude API and the OpenAI API.
+    /// The app currently offers only OpenAI. Other hosts can still register their own adapters with add(_:).
     public func addAPIProviders(secrets: SecretStore, transport: HTTPTransport = URLSessionTransport()) {
         self.secrets = secrets
-        add(AnthropicProvider(secrets: secrets, settings: settings, transport: transport))
         add(OpenAIProvider(secrets: secrets, settings: settings, transport: transport))
     }
 
@@ -53,6 +54,27 @@ public final class AIService {
         guard let provider = current else {
             return AsyncThrowingStream { $0.finish(throwing: AIError.noProvider) }
         }
-        return provider.respond(request)
+        let stream = provider.respond(request)
+        guard let usage else { return stream }
+        let start = Date(), requested = provider.model
+        return AsyncThrowingStream { continuation in
+            let worker = Task { @MainActor in
+                var reported = false
+                defer {
+                    if !reported { usage.record(provider: provider.id, model: requested, at: start, finish: nil) }
+                }
+                do {
+                    for try await event in stream {
+                        if case .finished(let finish) = event, !reported {
+                            usage.record(provider: provider.id, model: requested, at: start, finish: finish)
+                            reported = true
+                        }
+                        continuation.yield(event)
+                    }
+                    continuation.finish()
+                } catch { continuation.finish(throwing: error) }
+            }
+            continuation.onTermination = { _ in worker.cancel() }
+        }
     }
 }

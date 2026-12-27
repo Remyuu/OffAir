@@ -76,7 +76,7 @@ In 0.6.0 the app comes with a fourth tool, the Question Helper. It takes a pictu
 
 **Build and tests.** `swift build` and the release product built with no errors or warnings. `scripts/test.sh` ran 66 tests in each of English, Simplified Chinese and Japanese; all passed. Three tests are left out unless asked for: the real pointer, the keyboard and the keychain. The output had no layout warnings.
 
-**Pictures.** The tests draw thirty-two pictures in each language. The thirty of 0.5.0 were the same in English and Japanese as before; the settings window in Simplified Chinese came out 1000×940 as in the earlier good run. Two are new: `solve-empty` and `solve-answered`. Nobody has looked at them by hand. Text recognition read the labels, the placeholder, the question in the test picture and the answer in all three languages. The picture `docs/images/solve.png` was put together from the English pair.
+**Pictures.** The tests draw thirty-two pictures in each language. The thirty of 0.5.0 were the same in English and Japanese as before; the settings window in Simplified Chinese came out 1000×940 as in the earlier good run. Two are new: `solve-empty` and `solve-answered`. Nobody has looked at them by hand. Text recognition read the labels, the placeholder, the question in the test picture and the answer in all three languages. The 0.6.0 README used the English pair.
 
 **The picture and the request.** A test draws a picture in memory. It checks that a PNG within the limit goes as it is, that a 2200×1100 picture is reduced to 2048 pixels on its long side and encoded for upload, that a 1400×1400 picture with transparency and too large for PNG is put on white and goes as JPEG under the limit, and that data that is not a picture is refused. A pasteboard of the test's own gives the picture back; the user's clipboard was not read. The request carries the picture as an image part with its media type, followed by the question text. The quick mode sends the answer-first instruction and `preference: .fast`; the explain mode sends the step-by-step instruction and `.balanced`; an optional note is added to the question text. The request goes through `context.ai`, so the tool never sees a key.
 
@@ -146,3 +146,25 @@ Removing the force-click gesture, switching off correction bubbles and hiding th
 - Images as content in the current window design.
 - The island with a real hand on the pointer and the keyboard, and on a display without a camera housing.
 - External displays and AirPlay.
+
+
+## 0.7.0 local verification
+
+The locally signed 0.7.0 bundle passed codesign verification and its doctor check on macOS 27.2.1. Both initial protection and re-protection through OffAirWindow returned the window server state none. This check does not sample a recording.
+
+All three language runs reported 77 tests, with 74 passing and the keyboard, real pointer and login keychain tests skipped in each run. The host uses the Command Line Tools testing framework. Its linker warns about a macOS 14 test framework with the package targeting macOS 13. This does not verify the app on macOS 13.
+
+- Window server checks cover the protected workbench window and island, speech tools, plugin store and usage panel. The registry also accepted capture capabilities with a protected layout. No external meeting or recorder was used to certify 0.7.
+- Generated images, synthetic PDFs, a private pasteboard and scripted providers exercised import order, grouping, note and mode selection, stop and resume, refusals, rate limits, failed-item retries, closing and CSV quoting. The multi-file private pasteboard printed sandbox extension warnings, but the file order and contents assertions passed.
+- Stand-ins exercised region selection, voice transcription, translation, interview context, cancellation and template installation. Usage tests used synthetic events for both protocols and checked day boundaries, cache totals and pricing. The usage panel image contains test data.
+- Real camera and microphone capture, system audio, speech language availability, region selection on a physical display, global shortcut conflicts, live provider requests, permission prompts and the file panels still need hands-on validation.
+
+### GPT settings
+
+The app tests use an in-memory key store and a simulated OpenAI endpoint. They select each of the 15 models, check that Chat and AI Workbench share the selection, and verify that an older service key stays untouched. Request tests cover unknown model IDs, a model change after submission, paginated model lists, an empty match and a rejected key. These checks establish local behavior only. No live OpenAI key, account access or billing was tested.
+
+### Island tool picker and main window
+
+The updated test list contained 84 tests. Some uninterrupted runs ended without a completion summary. Four serial groups covered the full list in English, Simplified Chinese and Japanese. Each language had 81 passes and the same three opt-in tests skipped for the real pointer, keyboard and login keychain.
+
+Transparent AppKit windows exercised both picker destinations, the compact command menu and the back button’s navigation logic. Tests checked that browsing tools leaves the island’s keyboard ownership unchanged, that page switches reuse the window, and that notes, web navigation controls and separate template queues survive a round trip. Another check turned off protection before switching to settings and verified that protection was restored. Screenshots were rendered from test views. No real microphone, camera or keyboard input was needed.

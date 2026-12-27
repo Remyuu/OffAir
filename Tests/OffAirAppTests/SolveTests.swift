@@ -30,6 +30,11 @@ private final class ScriptedProvider: AIProvider, @unchecked Sendable {
     private let lock = NSLock()
     private var script: Script
     private var seen: [AIRequest] = []
+    private var queued: [Script] = []
+
+    func enqueue(_ scripts: [Script]) {
+        lock.withLock { queued.append(contentsOf: scripts) }
+    }
 
     init(_ script: Script) {
         self.script = script
@@ -47,7 +52,7 @@ private final class ScriptedProvider: AIProvider, @unchecked Sendable {
     func respond(_ request: AIRequest) -> AsyncThrowingStream<AIEvent, Error> {
         let script = lock.withLock { () -> Script in
             seen.append(request)
-            return self.script
+            return queued.isEmpty ? self.script : queued.removeFirst()
         }
         return AsyncThrowingStream { continuation in
             switch script {
@@ -161,9 +166,10 @@ private func makeSolve(_ provider: ScriptedProvider, _ camera: FakeCameraSource)
     NSApplication.shared.appearance = NSAppearance(named: .aqua)
     // The mode is kept in the tool's settings, which live in the standard defaults. Start each test from quick.
     UserDefaults.standard.removeObject(forKey: "tool.solve.explain")
+    UserDefaults.standard.removeObject(forKey: "tool.solve.action")
     let service = scratchService()
     service.add(provider)
-    let pane = PaneController(manifest: SolveTool.manifest, frame: NSRect(x: 200, y: 200, width: 520, height: 600), ai: service) {
+    let pane = PaneController(manifest: SolveTool.manifest, frame: NSRect(origin: NSPoint(x: 200, y: 160), size: SolveTool.manifest.window.defaultSize), ai: service) {
         SolveTool(context: $0, camera: camera)
     }
     prepare(pane)
@@ -235,19 +241,23 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
     defer {
         pane.pane.window.orderOut(nil)
         UserDefaults.standard.removeObject(forKey: "tool.solve.explain")
+        UserDefaults.standard.removeObject(forKey: "tool.solve.action")
     }
 
-    // The app comes with it, and it is visible to everyone watching the screen.
+    // The queue gets the same protection as the other tools, including the original camera flow.
     #expect(BuiltInTools.registry.tool(id: "solve") != nil)
-    #expect(SolveTool.manifest.surface == .shared)
-    #expect(SolveTool.manifest.needs == [.camera, .aiAnswer, .network])
-    #expect(!pane.canHide)
+    #expect(SolveTool.manifest.surface == .hidden)
+    #expect(SolveTool.manifest.needs == [.camera, .screenCapture, .aiAnswer, .network])
+    #expect(pane.pane.isProtected)
+    #expect(pane.pane.hidesContentWhileFailing)
     pane.pane.refreshStatus()
-    #expect(pane.pane.status.level == .visible)
-    #expect(!pane.pane.window.isHiddenFromScreenSharing, "according to the window server")
+    #expect(pane.pane.status.level == .hidden)
+    #expect(pane.pane.window.isHiddenFromScreenSharing, "according to the window server")
     #expect(solve.image == nil)
     #expect(!solve.solveButton.isEnabled, "nothing to send without a picture")
     #expect(solve.transcript.placeholder == Strings.solveEmpty(service: "Scripted Service", model: "model-for-tests"))
+    #expect(solve.dropView.bounds.height >= 160)
+    #expect(solve.scroll.bounds.height >= 120)
     try snapshot(pane.pane.window.contentView?.superview, "solve-empty")
 
     let picture = try testQuestionImage()
@@ -263,7 +273,7 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
     #expect(solve.transcript.string == "The answer is 4.\n")
     #expect(provider.requests.count == 1)
     let request = try #require(provider.requests.first)
-    #expect(request.instructions == SolveTool.quickInstructions)
+    #expect(request.instructions == WorkbenchActions.quick.instructions)
     #expect(request.preference == .fast)
     let message = try #require(request.messages.first)
     #expect(message.role == .user)
@@ -283,7 +293,7 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
     try snapshot(pane.pane.window.contentView?.superview, "solve-answered")
 
     // Explain mode, with something added for the model.
-    solve.modeControl.selectedSegment = 1
+    solve.modeControl.selectItem(at: 1)
     try press(solve.modeControl)
     solve.noteField.stringValue = "Only the final number"
     provider.play(.answer(["Step 1: add.", "\nAnswer: 4"], .complete))
@@ -291,7 +301,7 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
     await wait { !solve.isAnswering }
     #expect(provider.requests.count == 2)
     let explained = try #require(provider.requests.last)
-    #expect(explained.instructions == SolveTool.explainInstructions)
+    #expect(explained.instructions == WorkbenchActions.explain.instructions)
     #expect(explained.preference == .balanced)
     #expect(explained.messages.first?.text.contains("Only the final number") == true)
     #expect(solve.transcript.string == "Step 1: add.\nAnswer: 4\n")
@@ -444,20 +454,34 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
 }
 
 @MainActor
-@Test func solveIsNotOfferedInTheIsland() throws {
+@Test func solveOpensInTheProtectedIsland() async throws {
     _ = NSApplication.shared
     let registry = ToolRegistry()
     try registry.register(NoteTool.self)
     try registry.register(SolveTool.self)
-    let island = IslandController(geometry: notched, registry: registry)
+    let service = scratchService()
+    let provider = ScriptedProvider(.answer(["4"], .complete))
+    service.add(provider)
+    let island = IslandController(geometry: notched, size: .medium, registry: registry, ai: service)
     island.pointerLocation = { NSPoint(x: -500, y: -500) }
     island.pane.window.alphaValue = 0
     island.pane.window.ignoresMouseEvents = true
     island.show()
     defer { island.pane.window.orderOut(nil) }
     settle()
-    #expect(island.tools.map(\.id) == ["note"], "a tool that captures and answers is not offered in the hidden island")
-    #expect(island.tool("solve") == nil)
+    #expect(island.tools.map(\.id) == ["note", "solve"])
+    island.showTool("solve")
+    island.setPinned(true)
+    let solve = try #require(island.tool("solve") as? SolveTool)
+    solve.modeControl.selectItem(at: 0)
+    solve.autoButton.state = .on
+    solve.load([.text("2+2?")])
+    await wait { !solve.isImporting && !solve.isAnswering }
+    #expect(solve.transcript.string == "4\n")
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+    #expect(island.pane.hidesContentWhileFailing)
+    settle(0.4)
+    try snapshot(island.pane.window.contentView, "workbench-island")
 }
 
 @MainActor
@@ -488,6 +512,505 @@ private func noisyAlphaPNG(width: Int, height: Int) throws -> Data {
     let pasteboard = NSPasteboard.withUniqueName()
     pasteboard.clearContents()
     #expect(pasteboard.setData(picture.data, forType: .png))
-    #expect(QuestionImage.from(pasteboard: pasteboard) == picture)
+    guard case .image(let data) = SolveImport.sources(from: pasteboard).first else {
+        Issue.record("missing pasteboard image")
+        return
+    }
+    #expect(QuestionImage.normalized(from: data) == picture)
     pasteboard.releaseGlobally()
+}
+
+@Test func solveSplitsQuestionListsWithoutLosingOptions() {
+    #expect(SolveImport.split("  \n \t ") == [])
+    #expect(SolveImport.split("  Red? \r\nGreen?\nBlue?") == ["Red?", "Green?", "Blue?"])
+    #expect(SolveImport.split("Name?\nFirst and last\n \nAge?") == ["Name?\nFirst and last", "Age?"])
+    #expect(SolveImport.split("1、满意度？\nA. 高\nB. 低\n2. 原因？\n请简述") ==
+            ["1、满意度？\nA. 高\nB. 低", "2. 原因？\n请简述"])
+    #expect(SolveImport.split("Q1: 2 + 2?\nA) 3\nB) 4\nQ2: 1 + 2?") == ["Q1: 2 + 2?\nA) 3\nB) 4", "Q2: 1 + 2?"])
+    #expect(SolveImport.split("Pick one\nA. Yes\nB. No") == ["Pick one\nA. Yes\nB. No"])
+    #expect(SolveImport.split("1.5 + 2?\n5.5 + 1?") == ["1.5 + 2?", "5.5 + 1?"])
+}
+
+@MainActor
+@Test func solveImportsMixedFilesAndPDFPagesInOrder() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let picture = try testQuestionPNG()
+    let file = root.appendingPathComponent("one.png")
+    try picture.write(to: file)
+    let note = root.appendingPathComponent("two.txt")
+    try Data("\u{feff}First?\nSecond?".utf8).write(to: note)
+    let pdf = root.appendingPathComponent("three.pdf")
+    var box = CGRect(x: 0, y: 0, width: 180, height: 220)
+    let writer = try #require(CGContext(pdf as CFURL, mediaBox: &box, nil))
+    for width in [20, 80] {
+        writer.beginPDFPage(nil)
+        writer.fill(CGRect(x: 8, y: 8, width: width, height: 50))
+        writer.endPDFPage()
+    }
+    writer.closePDF()
+
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    #expect(board.writeObjects([file, note, pdf] as [NSURL]))
+    let sources = SolveImport.sources(from: board)
+    #expect(sources.count == 3)
+    var result = SolveImport(existing: [])
+    await result.read(sources + [.image(Data([1, 2])), .text("Last?")])
+    #expect(result.skipped == 1)
+    #expect(result.inputs.map(\.title) == ["one.png", "First?", "Second?", "three.pdf · 1", "three.pdf · 2", "Last?"])
+    let images = result.inputs.compactMap { input -> QuestionImage? in
+        if case .picture(let picture, _) = input { return picture }
+        return nil
+    }
+    #expect(images.count == 3)
+    #expect(images.first?.data == picture)
+    #expect(images.last?.mediaType == "image/jpeg")
+    #expect(images.last?.preview != nil)
+    #expect(Set(images.map(\.data)).count == 3)
+    var bulk = SolveImport(existing: [])
+    await bulk.read([.text(Array(repeating: "Next?", count: SolveImport.maxItems + 1).joined(separator: "\n"))])
+    #expect(bulk.inputs.count == SolveImport.maxItems)
+    #expect(bulk.full)
+}
+
+@MainActor
+@Test func solveRunsQueueInOrderAndRetriesOnlyFailures() async throws {
+    let provider = ScriptedProvider(.answer(["18"], .complete))
+    provider.enqueue([.answer(["4"], .complete), .failure(.invalidRequest("Bad picture")),
+                      .answer(["withdrawn"], .refused(category: nil)), .answer(["Partial"], .lengthLimit),
+                      .answer(["  "], .complete)])
+    let (pane, solve) = try makeSolve(provider, FakeCameraSource())
+    defer { pane.pane.window.orderOut(nil) }
+    let picture = try testQuestionImage()
+    solve.load([.text("2 + 2?"), .image(picture.data), .text("Third?\nFourth?\nFifth?\n9 + 9?")])
+    await wait { !solve.isImporting }
+    #expect(solve.batch.items.count == 6)
+    #expect(provider.requests.isEmpty)
+    #expect(solve.autoButton.state == .off)
+    solve.noteField.stringValue = "  Be concise. "
+    try press(solve.solveButton)
+    #expect(!solve.chooseButton.isEnabled)
+    await wait { !solve.isAnswering }
+    #expect(provider.requests.count == 6)
+    #expect(provider.requests.allSatisfy { $0.messages.count == 1 && $0.messages[0].text.contains("Be concise.") })
+    let second = try #require(provider.requests.dropFirst().first)
+    #expect(second.messages.first?.parts.first == .image(picture.data, mediaType: picture.mediaType))
+    #expect(provider.requests.last?.messages.first?.text.hasSuffix("9 + 9?") == true)
+    #expect(solve.batch.items.map(\.state) == [.complete, .failed, .refused, .truncated, .failed, .complete])
+    #expect(!solve.batch.answerKey.contains("withdrawn"))
+    #expect(!String(decoding: solve.batch.csv, as: UTF8.self).contains("withdrawn"))
+    #expect(solve.batch.items[4].notice == Strings.batchEmptyAnswer)
+    solve.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+    #expect(solve.image == picture)
+    #expect(solve.transcript.string.contains("Bad picture"))
+    #expect(solve.solveButton.title == "\(Strings.batchRetry) (3)")
+    try press(solve.solveButton)
+    await wait { !solve.isAnswering }
+    #expect(provider.requests.count == 9)
+    #expect(solve.batch.items.map(\.state) == [.complete, .complete, .refused, .complete, .complete, .complete])
+    #expect(solve.batch.items.first?.answer == "4")
+    #expect(!solve.solveButton.isEnabled)
+    solve.select(0, user: true)
+    try press(solve.redoButton)
+    await wait { !solve.isAnswering }
+    #expect(provider.requests.count == 10)
+    #expect(solve.batch.items.first?.answer == "18")
+    try press(solve.removeButton)
+    #expect(solve.batch.items.count == 5)
+    #expect(solve.selectedIndex == 0)
+    #expect(solve.image == picture)
+}
+
+@MainActor
+@Test func solveAutoStartsNewItemsAndKeepsCompletedRows() async throws {
+    let provider = ScriptedProvider(.answer(["4"], .complete))
+    let camera = FakeCameraSource()
+    let (pane, solve) = try makeSolve(provider, camera)
+    defer { pane.pane.window.orderOut(nil) }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setString("1. What is 2 + 2?\nA. 3\nB. 4\n2. What is 9 × 2?\n3. What is the capital of Japan?\n4. How many sides does a square have?", forType: .string)
+    solve.autoButton.state = .on
+    provider.enqueue([.answer(["B. 4"], .complete), .answer(["18"], .complete),
+                      .answer(["Tokyo"], .complete), .answer(["4"], .complete)])
+    #expect(solve.read(board))
+    await wait { !solve.isImporting && !solve.isAnswering }
+    #expect(provider.requests.count == 4)
+    #expect(provider.requests.first?.messages.first?.text.contains("B. 4") == true)
+    #expect(solve.batch.answerKey == "1. B. 4\n2. 18\n3. Tokyo\n4. 4")
+    #expect(solve.progress.doubleValue == 4)
+    pane.pane.refreshStatus()
+    #expect(pane.pane.status.level == .hidden)
+    #expect(pane.pane.window.isHiddenFromScreenSharing)
+    #expect(solve.copyAllButton.isEnabled)
+    #expect(solve.exportButton.isEnabled)
+    solve.select(0, user: true)
+    #expect(solve.questionText.string.hasSuffix("B. 4"))
+    #expect(!solve.questionScroll.isHidden)
+    #expect(solve.image == nil)
+    settle(0.4)
+    #expect(solve.dropView.bounds.height >= 160)
+    #expect(solve.scroll.bounds.height >= 120)
+    try snapshot(pane.pane.window.contentView?.superview, "solve-batch")
+    pane.pane.window.setFrame(NSRect(origin: pane.pane.window.frame.origin, size: SolveTool.manifest.window.minimumSize), display: true)
+    settle(0.1)
+    #expect(solve.scroll.bounds.height >= 65)
+    #expect(solve.questionScroll.bounds.height >= 100)
+    try snapshot(pane.pane.window.contentView?.superview, "solve-small")
+
+    // A new photo joins the same batch. Nothing is silently resubmitted.
+    camera.photo = .success(try testQuestionImage())
+    try press(solve.cameraButton)
+    try press(solve.takePhotoButton)
+    await wait { !solve.isAnswering }
+    #expect(provider.requests.count == 5)
+    #expect(solve.batch.items.count == 5)
+    #expect(solve.image != nil)
+    #expect(!camera.isRunning)
+    #expect(solve.batch.items[0].answer == "B. 4")
+    try press(solve.clearButton)
+    #expect(solve.autoButton.state == .off)
+    #expect(solve.batch.items.isEmpty)
+    #expect(!solve.exportButton.isEnabled)
+    #expect(solve.transcript.string.isEmpty)
+}
+
+@MainActor
+@Test func solveStopResumeAndCloseCancelTheRunner() async throws {
+    let provider = ScriptedProvider(.answer(["Next answer"], .complete))
+    provider.enqueue([.answer(["First answer"], .complete), .hanging(["Half"])])
+    let (pane, solve) = try makeSolve(provider, FakeCameraSource())
+    defer { pane.pane.window.orderOut(nil) }
+    solve.load([.text("One?\nTwo?\nThree?")])
+    await wait { !solve.isImporting }
+    solve.solve()
+    await wait { solve.transcript.string == "Half" }
+    #expect(solve.isAnswering)
+    solve.select(0, user: true)
+    #expect(solve.transcript.string == "First answer\n")
+    solve.stopAnswer()
+    #expect(solve.batch.items.map(\.state) == [.complete, .stopped, .waiting])
+    #expect(solve.batch.items[1].answer == "Half")
+    #expect(provider.requests.count == 2)
+    try press(solve.solveButton)
+    await wait { !solve.isAnswering }
+    #expect(provider.requests.count == 4)
+    #expect(solve.batch.answerKey == "1. First answer\n2. Next answer\n3. Next answer")
+    #expect(solve.batch.items.allSatisfy { $0.state == .complete })
+
+    provider.play(.hanging(["Wait"]))
+    solve.load([.text("Four?\nFive?")])
+    await wait { !solve.isImporting }
+    solve.solve()
+    await wait { solve.transcript.string == "Wait" }
+    solve.deactivate()
+    #expect(!solve.isAnswering)
+    #expect(provider.requests.count == 5)
+    #expect(solve.batch.items.last?.state == .waiting)
+    solve.clearQuestion()
+    solve.load([.text("AA\nBB")])
+    solve.clearQuestion()
+    await Task.yield()
+    #expect(solve.batch.items.isEmpty)
+    #expect(!solve.isImporting)
+}
+
+@MainActor
+@Test func solvePausesForAccountErrors() async throws {
+    let provider = ScriptedProvider(.answer(["OK"], .complete))
+    provider.enqueue([.failure(.rateLimited("limit"))])
+    let (pane, solve) = try makeSolve(provider, FakeCameraSource())
+    defer { pane.pane.window.orderOut(nil) }
+    solve.autoButton.state = .on
+    solve.load([.text("One?\nTwo?\nThree?")])
+    await wait { !solve.isImporting && !solve.isAnswering }
+    #expect(provider.requests.count == 1)
+    #expect(solve.batch.items.map(\.state) == [.failed, .waiting, .waiting])
+    #expect(solve.autoButton.state == .off)
+    #expect(solve.transcript.string.contains("limit"))
+    #expect(SolveBatch.shouldPause(after: AIError.rejectedKey(provider: "scripted")))
+    #expect(SolveBatch.shouldPause(after: AIError.missingKey(provider: "scripted")))
+    #expect(!SolveBatch.shouldPause(after: AIError.invalidRequest("")))
+}
+
+@Test func solveCSVKeepsColumnsAndQuotesLiteralFormulas() {
+    var batch = SolveBatch()
+    batch.items = [SolveItem(input: .text("A,\n\"B\""), state: .complete, answer: " =1+2"),
+                   SolveItem(input: .text("@task"), state: .failed, notice: "bad, file")]
+    let csv = String(decoding: batch.csv, as: UTF8.self)
+    #expect(csv.hasPrefix("\u{feff}"))
+    #expect(csv.contains("\"A,\n\"\"B\"\"\""))
+    #expect(csv.contains("\"' =1+2\""))
+    #expect(csv.contains("\"'@task\""))
+    #expect(csv.hasSuffix("\"bad, file\"\r\n"))
+    #expect(batch.answerKey == "1. =1+2\n2. [\(Strings.batchFailed)] ")
+}
+
+@MainActor
+private final class TestRegion: ScreenRegionSource {
+    var completion: ((Result<CGImage, RegionError>) -> Void)?
+    func select(_ completion: @escaping (Result<CGImage, RegionError>) -> Void) { self.completion = completion }
+    func cancel() { completion?(.failure(.cancelled)); completion = nil }
+}
+
+@MainActor
+@Test func solveRegionGroupAndTranslate() async throws {
+    let provider = ScriptedProvider(.answer(["Result"], .complete))
+    let service = scratchService()
+    service.add(provider)
+    service.usage = UsageLedger()
+    let region = TestRegion()
+    let context = ToolContext(settings: ToolSettings(toolID: "bench-tests-" + UUID().uuidString),
+                              surface: HostSurface(placement: .window),
+                              ai: ToolAI(service: service, manifest: SolveTool.manifest), screen: region)
+    let tool = SolveTool(context: context, camera: FakeCameraSource())
+    let root = tool.makeView()
+    defer { _ = root; tool.deactivate() }
+    #expect(SelectionView.region(from: CGPoint(x: 90, y: 100), to: CGPoint(x: -10, y: 20), in: CGRect(x: 0, y: 0, width: 100, height: 100)) == CGRect(x: 0, y: 20, width: 90, height: 80))
+    #expect(SelectionView.region(from: .zero, to: .zero, in: .zero) == nil)
+    tool.captureRegion()
+    #expect(!tool.regionButton.isEnabled)
+    let picture = try testQuestionImage()
+    let image = try #require(picture.preview?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    region.completion?(.success(image))
+    #expect(tool.batch.items.count == 1)
+    #expect(provider.requests.isEmpty)
+    tool.setImage(picture)
+    tool.table.selectRowIndexes(IndexSet(integersIn: 0...1), byExtendingSelection: false)
+    #expect(tool.canGroup)
+    try press(tool.groupButton)
+    #expect(tool.batch.items.count == 1)
+    #expect(tool.batch.items.first?.input.images.count == 2)
+    try press(tool.pageButton)
+    #expect(tool.image == picture)
+    tool.solve()
+    await wait { !tool.isAnswering }
+    #expect(provider.requests.first?.messages.first?.parts.count == 3)
+    #expect(service.usage?.report(days: 1).total.requests == 1)
+    tool.clearQuestion()
+    tool.modeControl.selectItem(at: 2)
+    try press(tool.modeControl)
+    tool.load([.text("First line.\nSecond line.")])
+    await wait { !tool.isImporting }
+    #expect(tool.batch.items.count == 1)
+    tool.solve()
+    await wait { !tool.isAnswering }
+    #expect(provider.requests.last?.instructions == WorkbenchActions.all[2].instructions)
+    #expect(provider.requests.last?.messages.first?.text.hasSuffix("First line.\nSecond line.") == true)
+    tool.clearQuestion()
+    tool.captureRegion()
+    let late = region.completion
+    tool.clearQuestion()
+    late?(.success(image))
+    #expect(tool.batch.items.isEmpty)
+    #expect(provider.requests.count == 2)
+}
+
+@MainActor
+private final class ScriptedSpeech: LiveSpeechSource {
+    var receive: ((SpeechEvent) -> Void)?
+    var turns = 0
+    var stopped = false
+    func start(input: SpeechInput, locale: String, receive: @escaping (SpeechEvent) -> Void) {
+        self.receive = receive
+        receive(.ready)
+    }
+    func nextPhrase() { turns += 1 }
+    func stop() { stopped = true }
+}
+
+@MainActor
+@Test func speechTranslatesFinalPhrasesAndDiscardsLateSpeech() async throws {
+    let provider = ScriptedProvider(.answer(["今天天气很好。"], .complete))
+    let service = scratchService()
+    service.add(provider)
+    let speech = ScriptedSpeech()
+    let pane = PaneController(manifest: VoiceTool.manifest, frame: NSRect(x: 200, y: 200, width: 550, height: 380), ai: service) {
+        VoiceTool(context: $0, speech: speech)
+    }
+    prepare(pane)
+    defer { pane.pane.window.orderOut(nil) }
+    let voice = try #require(pane.tool as? VoiceTool)
+    #expect(!voice.listening)
+    #expect(pane.pane.window.isHiddenFromScreenSharing)
+    voice.to.selectItem(at: 0)
+    voice.toggle()
+    speech.receive?(.transcript("The weather", final: false))
+    #expect(provider.requests.isEmpty)
+    speech.receive?(.transcript("The weather is nice today.", final: true))
+    await wait { !voice.isAnswering }
+    #expect(provider.requests.count == 1)
+    #expect(provider.requests.first?.messages.first?.text == "The weather is nice today.")
+    #expect(voice.output.string.contains("今天天气很好。"))
+    #expect(speech.turns == 1)
+    settle(0.15)
+    try snapshot(pane.pane.window.contentView?.superview, "voice")
+    pane.setEnabled(false)
+    #expect(pane.currentTool == nil)
+    pane.setEnabled(true)
+    #expect(pane.currentTool === voice)
+    speech.receive?(.transcript("Late", final: true))
+    #expect(!voice.listening)
+    #expect(speech.stopped)
+    #expect(provider.requests.count == 1)
+    let interview = InterviewTool(context: ToolContext(settings: ToolSettings(toolID: "interview"),
+                                                       surface: HostSurface(placement: .window),
+                                                       ai: ToolAI(service: service, manifest: InterviewTool.manifest)), speech: ScriptedSpeech())
+    interview.background.stringValue = "Support engineer"
+    interview.prompt.stringValue = "Tell me about yourself"
+    interview.send()
+    await wait { !interview.isAnswering }
+    #expect(provider.requests.last?.messages.first?.text.contains("Support engineer") == true)
+    #expect(provider.requests.last?.instructions?.contains("interview") == true)
+    #expect(provider.requests.last?.messages.count == 1)
+    #expect(!interview.listening)
+}
+
+@MainActor
+@Test func catalogInstallsTemplatesPersistsAndRefreshesIsland() throws {
+    let suite = "offair-catalog-tests-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let registry = ToolRegistry()
+    for type in BuiltInTools.registry.tools { try registry.register(type) }
+    let catalog = PluginCatalog(registry: registry, defaults: defaults)
+    let service = scratchService()
+    service.add(ScriptedProvider(.answer(["OK"], .complete)))
+    let island = IslandController(geometry: notched, size: .small, registry: registry, ai: service)
+    island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    island.pane.window.alphaValue = 0
+    island.pane.window.ignoresMouseEvents = true
+    island.show()
+    defer { island.pane.window.orderOut(nil) }
+    catalog.changed = { [weak island] in island?.refreshTools() }
+    island.showTool("interview")
+    island.setPinned(true)
+    settle(0.4)
+    #expect(island.currentToolID == "interview")
+    #expect(island.pane.window.isHiddenFromScreenSharing)
+    try snapshot(island.pane.window.contentView, "interview-island")
+    catalog.toggle("interview")
+    #expect(island.currentToolID == "note")
+    #expect(!island.tools.contains { $0.id == "interview" })
+    catalog.toggle("interview")
+    #expect(island.tools.contains { $0.id == "interview" })
+    let json = Data(#"{"id":"check","title":"Check","description":"Review","instruction":"Read this"}"#.utf8)
+    let task = try TaskPlugin.decode(json)
+    catalog.install(task)
+    catalog.install(task)
+    #expect(catalog.tasks == [task])
+    #expect(PluginCatalog(registry: registry, defaults: defaults).tasks == [task])
+    catalog.remove("check")
+    #expect(catalog.tasks.isEmpty)
+    #expect(throws: (any Error).self) { try TaskPlugin.decode(Data("{}".utf8)) }
+    let store = PaneController(manifest: PluginStoreTool.manifest, frame: NSRect(origin: NSPoint(x: 220, y: 160), size: PluginStoreTool.manifest.window.defaultSize), ai: service) {
+        PluginStoreTool(context: $0, catalog: catalog)
+    }
+    prepare(store)
+    defer { store.pane.window.orderOut(nil) }
+    #expect(store.pane.window.isHiddenFromScreenSharing)
+    try snapshot(store.pane.window.contentView?.superview, "store")
+    let ledger = UsageLedger()
+    ledger.setRate(.init(input: 1, output: 4, read: 0.1, write: 1), for: UsageLedger.key(provider: "test", model: "demo"))
+    for i in 0..<30 {
+        let date = Calendar.current.date(byAdding: .day, value: -i, to: Date())!
+        ledger.record(provider: "test", model: "demo", at: date,
+                      finish: AIFinish(reason: .complete, inputTokens: 100 + (31 - i) * 480, outputTokens: 50 + (i * 11 % 8) * 760, cacheReadTokens: 8100, cacheWriteTokens: 0))
+    }
+    let meter = PaneController(manifest: UsageTool.manifest, frame: NSRect(origin: NSPoint(x: 220, y: 160), size: UsageTool.manifest.window.defaultSize), ai: service) { _ in UsageTool(ledger: ledger) }
+    prepare(meter)
+    defer { meter.pane.window.orderOut(nil) }
+    #expect(meter.pane.window.isHiddenFromScreenSharing)
+    try snapshot(meter.pane.window.contentView?.superview, "usage")
+}
+
+@MainActor
+@Test func workspaceReusesOneWindowAndKeepsToolState() throws {
+    _ = NSApplication.shared
+    let suite = "offair-workspace-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let registry = ToolRegistry()
+    for type in BuiltInTools.registry.tools { try registry.register(type) }
+    let catalog = PluginCatalog(registry: registry, defaults: defaults)
+    let ai = scratchService()
+    ai.add(ScriptedProvider(.answer(["OK"], .complete)))
+    let workspace = Workspace(catalog: catalog, ai: ai, frame: NSRect(origin: NSPoint(x: 180, y: 140), size: Workspace.defaultSize))
+    catalog.changed = { [weak workspace] in workspace?.refresh() }
+    catalog.launch = { [weak workspace] in workspace?.show(.tool($0)) }
+    catalog.launchTask = { [weak workspace] in workspace?.show(.template($0.id)) }
+    let host = workspace.pane
+    // Launching Web from the island installs its toolbar before the first window is ordered in.
+    #expect(workspace.show(.tool("web")))
+    #expect(host.pane.window.toolbar?.items.contains { $0.itemIdentifier.rawValue == "offair.address" } == true)
+    workspace.goBack()
+    #expect(workspace.current == .store)
+    prepare(host)
+    host.activateTool()
+    defer { host.pane.close() }
+    let original = host.pane.window
+    let store = host.tool
+    let frame = original.frame
+    try snapshot(original.contentView?.superview, "workspace-store")
+    catalog.launch?("note")
+    host.setText("Meet at 10")
+    let note = try #require(host.textView)
+    #expect(workspace.show(.usage))
+    #expect(original === host.pane.window)
+    #expect(host.tool is UsageTool)
+    #expect(note.window == nil)
+    #expect(workspace.show(.settings))
+    #expect(host.tool is SettingsTool)
+    settle(0.1)
+    try snapshot(original.contentView?.superview, "workspace-settings")
+    workspace.goBack()
+    #expect(host.tool is UsageTool)
+    workspace.goBack()
+    #expect(host.textView === note)
+    #expect(note.string == "Meet at 10")
+    #expect(workspace.show(.tool("web")))
+    let web = try #require(host.webView)
+    settle(0.15)
+    try snapshot(original.contentView?.superview, "workspace-web")
+    #expect(original.toolbar?.items.contains { $0.itemIdentifier.rawValue == "offair.address" } == true)
+    #expect(workspace.show(.store))
+    #expect(store === host.tool)
+    #expect(original.toolbar?.items.contains { $0.itemIdentifier.rawValue == "offair.address" } == false)
+    #expect(workspace.show(.tool("web")))
+    #expect(host.webView === web)
+    #expect(original.toolbar?.items.filter { $0.itemIdentifier.rawValue == "offair.address" }.count == 1)
+    #expect(workspace.show(.tool("solve")))
+    let workbench = try #require(host.tool as? SolveTool)
+    workbench.noteField.stringValue = "Use short answers"
+    settle(0.1)
+    try snapshot(original.contentView?.superview, "workspace-workbench")
+    let plugin = try #require(PluginCatalog.suggestions.first)
+    catalog.install(plugin)
+    catalog.launchTask?(plugin)
+    let template = try #require(host.tool as? SolveTool)
+    #expect(template !== workbench && template.modeControl.titleOfSelectedItem == plugin.title)
+    #expect(workspace.show(.tool("solve")))
+    #expect(host.tool === workbench && workbench.noteField.stringValue == "Use short answers")
+    catalog.toggle("solve")
+    #expect(host.tool === store)
+    #expect(!workspace.show(.tool("solve")))
+    #expect(!workspace.show(.template(plugin.id)))
+    catalog.toggle("solve")
+    #expect(workspace.show(.template(plugin.id)))
+    #expect(host.tool === template)
+    catalog.remove(plugin.id)
+    #expect(host.tool === store)
+    #expect(original === host.pane.window)
+    #expect(original.frame == frame)
+    #expect(!original.isKeyWindow)
+    host.setProtected(false)
+    #expect(!host.pane.isProtected)
+    #expect(workspace.show(.settings))
+    settle(0.2)
+    #expect(host.pane.isProtected)
+    #expect(host.pane.window.isHiddenFromScreenSharing)
+    #expect(workspace.show(.tool("note")))
+    #expect(host.textView === note && note.string == "Meet at 10")
 }

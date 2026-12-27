@@ -379,3 +379,122 @@ func islandOpensUnderTheRealPointer() throws {
     #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--cycle", "1"]) }
     #expect(throws: UsageError.self) { try CommandLineParser.parse(["show", "--island", "--cycle", "0.01"]) }
 }
+
+@MainActor
+@Test func islandToolPaletteSwitchesWithoutTakingTheKeyboard() throws {
+    _ = NSApplication.shared
+    let registry = ToolRegistry()
+    for tool in BuiltInTools.registry.tools { try registry.register(tool) }
+    let island = IslandController(geometry: notched, size: .medium, registry: registry, ai: AIService())
+    island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    let panel = try #require(island.pane.window as? IslandPanel)
+    panel.alphaValue = 0
+    panel.ignoresMouseEvents = true
+    island.show()
+    defer { panel.orderOut(nil) }
+    var opened: [String] = []
+    island.openWorkspace = { opened.append($0) }
+    island.openStore = { opened.append("store") }
+    island.setExpanded(true, animated: false)
+    island.setPinned(true)
+    let text = Strings.tr("Meeting notes\n\n• Review the prototype\n• Confirm the next release date",
+                          "会议笔记\n\n• 体验新版原型\n• 确认下次发布时间",
+                          "会議メモ\n\n• 試作品を確認する\n• 次のリリース日を決める")
+    island.setText(text)
+    settle(0.15)
+    let initialFrame = panel.frame
+    let content = try #require(panel.contentView)
+    let trigger = try #require(descendants(of: content, as: SymbolButton.self).first { $0.toolTip == Strings.tipTools })
+    #expect(trigger.accessibilityPerformPress())
+    settle(0.15)
+    let picker = try #require(island.palette)
+    func tile(_ id: String) -> NSButton? {
+        descendants(of: picker, as: NSButton.self).first { $0.identifier?.rawValue == id }
+    }
+    #expect(tile("usage")?.toolTip == UsageTool.manifest.localizedName)
+    #expect(!island.tools.contains { $0.id == "usage" })
+    #expect(island.tool("chat") == nil)
+    #expect(!panel.isKeyWindow && !panel.canBecomeKey)
+    #expect(panel.isHiddenFromScreenSharing)
+    #expect(panel.frame.maxY == initialFrame.maxY)
+    for tool in island.tools {
+        let button = try #require(tile(tool.id))
+        #expect(picker.bounds.contains(button.convert(button.bounds, to: picker)))
+        #expect(button.bounds.height > 0)
+    }
+    try snapshot(island, "island-tools")
+    let segment = try #require(descendants(of: picker, as: NSSegmentedControl.self).first)
+    segment.selectedSegment = 1
+    #expect(segment.sendAction(segment.action, to: segment.target))
+    settle(0.1)
+    #expect(island.palette?.placement == .window)
+    try snapshot(island, "island-workspace")
+    let note = try #require(tile("note"))
+    note.performClick(nil)
+    #expect(opened == ["note"])
+    #expect(island.palette == nil)
+    #expect(island.currentToolID == "note")
+    #expect(panel.frame == initialFrame)
+    island.showPalette(.island)
+    let usage = try #require(descendants(of: content, as: NSButton.self).first { $0.identifier?.rawValue == "usage" })
+    usage.performClick(nil)
+    #expect(opened == ["note", "usage"])
+    #expect(island.palette == nil && island.currentToolID == "note")
+    island.showPalette(.island)
+    pressEscape(in: panel)
+    #expect(island.palette == nil && island.isExpanded)
+    island.showPalette(.island)
+    let chat = try #require(descendants(of: content, as: NSButton.self).first { $0.identifier?.rawValue == "chat" })
+    chat.performClick(nil)
+    #expect(island.palette == nil && island.currentToolID == "chat")
+    #expect(island.textView?.string == text)
+    #expect(!panel.isKeyWindow && !panel.canBecomeKey)
+
+    island.showPalette(.island)
+    registry.disabled.insert("interview")
+    island.refreshTools()
+    #expect(!descendants(of: content, as: NSButton.self).contains { $0.identifier?.rawValue == "interview" })
+    island.setExpanded(false, animated: false)
+    #expect(island.palette == nil)
+}
+
+@MainActor
+@Test func moreMenuGroupsWindowAndSettingsCommands() throws {
+    _ = NSApplication.shared
+    let registry = ToolRegistry()
+    for tool in BuiltInTools.registry.tools { try registry.register(tool) }
+    let app = AppDelegate(show: nil, registry: registry, ai: AIService())
+    registry.disabled = ["interview"]
+    let island = IslandController(geometry: notched, size: .small, registry: registry, ai: AIService())
+    island.pointerLocation = { NSPoint(x: -500, y: -500) }
+    island.pane.window.alphaValue = 0
+    island.pane.window.ignoresMouseEvents = true
+    island.show()
+    defer { island.pane.window.orderOut(nil) }
+    island.setExpanded(true, animated: false)
+    island.setPinned(true)
+    island.openWorkspace = { _ in }
+    island.openStore = {}
+    island.showTool("solve")
+    let menu = app.commandMenu(for: island)
+    #expect(menu.items.filter { !$0.isSeparatorItem }.count <= 8)
+    #expect(menu.item(withTitle: Strings.toolActions)?.submenu?.items.map(\.keyEquivalent) == ["1", "o", "v", "k"])
+    #expect(menu.item(withTitle: Strings.islandOptions)?.submenu?.item(withTitle: Strings.hideFromSharing)?.representedObject as? IslandController === island)
+    #expect(menu.item(withTitle: Strings.aiSettings)?.keyEquivalent == ",")
+    #expect(menu.item(withTitle: PluginStoreTool.manifest.localizedName)?.keyEquivalent == "p")
+    #expect(menu.item(withTitle: Strings.help)?.submenu?.item(withTitle: Strings.about) != nil)
+    let new = try #require(menu.item(withTitle: Strings.workspace + "…"))
+    #expect(NSApp.sendAction(try #require(new.action), to: new.target, from: new))
+    settle(0.15)
+    #expect(island.palette?.placement == .window)
+    try snapshot(island, "island-small-window-picker")
+
+    let pane = PaneController(tool: NoteTool.self, frame: NSRect(x: 300, y: 200, width: 480, height: 360))
+    let noteMenu = app.commandMenu(for: pane)
+    #expect(noteMenu.items.filter { !$0.isSeparatorItem }.count <= 8)
+    #expect(noteMenu.item(withTitle: Strings.insertFile)?.keyEquivalent == "o")
+    #expect(noteMenu.item(withTitle: Strings.saveAs)?.keyEquivalent == "s")
+    let windows = try #require(noteMenu.item(withTitle: Strings.workspace)?.submenu)
+    #expect(windows.items.map { $0.identifier?.rawValue } == registry.available.map { $0.manifest.id })
+    #expect(windows.item(withTitle: SolveTool.manifest.localizedName)?.keyEquivalentModifierMask == [.command, .control])
+}

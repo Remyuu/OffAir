@@ -42,19 +42,16 @@ private func manifest(_ id: String = "tool", name: [String: String] = ["en": "To
     #expect(throws: ToolRegistry.RegistrationError.missingName("tool")) { try ToolRegistry.validate(manifest(name: ["en": ""])) }
 }
 
-@Test func aToolThatCapturesAndAnswersCannotBeHidden() throws {
+@Test func toolCapabilitiesDoNotOverrideWindowProtection() throws {
     // Capturing alone, answering alone, and transcribing or translating what is captured may all stay hidden.
     try ToolRegistry.validate(manifest(needs: [.screenCapture]))
     try ToolRegistry.validate(manifest(needs: [.aiAnswer, .network]))
     try ToolRegistry.validate(manifest(needs: [.systemAudio, .aiTranslate, .network]))
     try ToolRegistry.validate(manifest(needs: [.screenCapture, .aiTranslate]))
 
-    // Capturing and letting a model answer freely has to be seen by everyone who watches the screen.
     for capture in ToolManifest.Capability.capturing {
-        #expect(throws: ToolRegistry.RegistrationError.mustBeShared("tool")) {
-            try ToolRegistry.validate(manifest(needs: [capture, .aiAnswer]))
-        }
-        try ToolRegistry.validate(manifest(surface: .shared, needs: [capture, .aiAnswer]))
+        try ToolRegistry.validate(manifest(needs: [capture, .aiAnswer]))
+        try ToolRegistry.validate(manifest(surface: .windowOnly, needs: [capture, .aiAnswer]))
     }
 }
 

@@ -73,21 +73,25 @@ OffAir is an island at the top of the screen. It has no Dock icon and no menu ba
 - **Closed**, it is the camera housing made a little wider. The mark on its left is the state: green when the island is hidden and the system confirms it, orange when you have switched protection off, red when protection is on but not holding.
 - **Point at it** and it opens. Move away and it closes. Opening does not touch the keyboard: what you type still goes to the app you are working in.
 - **Click into the text** to type in the island. It keeps the keyboard until you click somewhere else or press Escape, and it does not become the active app while it does.
-- It holds **a note** (rich text and images: type, paste or drop), **a web page** with its own address bar and **an AI chat**. The button with the four squares lists them.
-- The **pin** keeps it open. The capsule on the left opens the details and the switch. **⋯** has the rest: three sizes, saving the note, the AI settings, ordinary windows for the note, web page and chat that are hidden the same way, the Question Helper window that viewers can see, and Quit.
-- With the keyboard in the island: ⇧⌘H switches protection, ⇧⌘T pins, ⌘S saves the note, ⌘N, ⇧⌘N, ⌥⌘N and ⌃⌘N open a note, web, chat or question helper window, ⌘, opens the AI settings, ⌘Q quits.
+- Click the **grid button** and pick a tool to switch in the island. The current tool has a checkmark. For more room, choose **Main Window** first. The island and main window keep their own content.
+- **Tools, plugins, usage and AI settings share one main window.** Use the back arrow to return. Changing pages keeps notes and queues in memory, stops capture and batch processing on the previous page and restores sharing protection. Closing the window clears temporary content on all its pages.
+- In the **Plugin Store**, click a card to open a tool. Choose **Manage** to disable tools or remove templates. Press ⇧⌘P to open the store when OffAir has the keyboard.
+- ⌘N, ⇧⌘N and ⌥⌘N switch to the note, web page and chat in the main window. To work side by side, use the current tool’s new window command under **⋯ › Window Settings**.
+- The pin keeps the island open. Every tool window starts with screen sharing protection on. Click the status indicator to check or change it. When OffAir has the keyboard, ⇧⌘H switches protection, ⌃⌘N opens AI Workbench, ⌘, opens settings and ⌘Q quits.
 - On a display **without a camera housing** the island is a small pill at the top centre.
 - The title of every window is the name of the app, never your content: capture software can list window titles.
+
+![Switching tools in the island](docs/images/island-tools.png)
 
 ![The island with protection switched off, and the details](docs/images/island-states.png)
 
 ![The ordinary note window with protection on and off](docs/images/windows.png)
 
-![The Question Helper before and after a quick answer](docs/images/solve.png)
+![AI Workbench with a batch of questions](docs/images/solve.png)
 
-*The island with protection off and its details, the ordinary note window with protection on and off, and the Question Helper before and after a quick answer. All pictures here are rendered from the app's own views.*
+*The views are rendered by the app. Answers come from the scripted test provider.*
 
-The closed island is 36 points wider than the camera housing on each side, and it sits above the menu bar. In an app with enough menus to reach the housing it covers the end of the nearest one. **⋯ › Show State Beside the Camera** switches the two sides off: the closed island is then no wider than the housing, and you find it by pointing at the housing.
+The closed island is 36 points wider than the camera housing on each side, and it sits above the menu bar. In an app with enough menus to reach the housing it covers the end of the nearest one. **⋯ › Island Settings › Show State Beside the Camera** switches the two sides off: the closed island is then no wider than the housing, and you find it by pointing at the housing.
 
 The app speaks English, Simplified Chinese and Japanese.
 
@@ -224,7 +228,7 @@ WindowGroup {
 
 ## Tools
 
-The note and the web page are *tools*: classes that conform to `OffAirTool`, from the `OffAirKit` library in this package. A tool hands the island or a window a view, says in a manifest what it needs, and works only while it is in front. The island shows whatever tools are registered.
+The [Plugin Store](docs/PLUGINS.md) manages bundled tools and installs local AI templates. Try the [sample JSON template](docs/plugins/checklist.json). Native tools are Swift classes conforming to OffAirTool from the OffAirKit library.
 
 ```swift
 @MainActor
@@ -237,18 +241,16 @@ final class CountdownTool: OffAirTool {
 try ToolRegistry.shared.register(CountdownTool.self)
 ```
 
-[docs/TOOLS.md](docs/TOOLS.md) has the interface and its rules. It is new and will change before 1.0. One rule is worth knowing early: a tool that captures the screen, the system's sound or the camera and lets a model answer freely about it cannot be hidden. It gets a window that everyone watching your screen can see.
+See [the interface](docs/TOOLS.md) and [the template format](docs/PLUGINS.md).
 
 ## Models
 
-The AI chat asks a model and writes the answer into the island or a window, where your viewers do not see it. It answers what you type. It does not look at your screen, listen to the sound or use the camera.
+OffAir currently uses only OpenAI’s GPT models. Open **AI Settings** (⌘,), save your OpenAI API key in the login keychain, and choose one of 15 models for all AI tools. The default is GPT-6.3 Astra. **Check key and models** dims models missing from your account’s list without switching your selection. Requests go directly to OpenAI and may incur charges, even when the window is hidden from screen sharing.
 
-The **Question Helper** (⌃⌘N) takes a picture of a question: drop or paste an image, choose a file, or use the camera. It sends the picture to the service you chose and writes the answer as it arrives. **Answer** gives the final answer first; **Explain** gives the steps. The picture and the answer are kept in memory. Unlike the chat, its window is visible to everyone watching your screen and cannot be hidden, because it captures a picture and lets a model answer. The camera is only started when you press Camera, and macOS asks for permission the first time.
-
-- Both tools work with the **Claude API** or the **OpenAI API** and a key of your own. Enter it under **⋯ › AI Settings…**. The key is kept in your login keychain, and the window you paste it into is hidden from screen sharing too.
-- What you type into the chat, or the picture and note you send from the Question Helper, goes from your Mac straight to the service you chose. OffAir has no server, no account and no telemetry. The tools say where a question will go before you send the first one.
-- The conversation, the picture and the answer are kept in memory and are gone when you close the window or quit.
-- The requests are written from the two services' documentation. No request has been sent to either service yet, so treat both tools as untried until you have used them with your key.
+- **AI Workbench** supports quick answers, explanations, translation, summaries, transcription of images, editing and custom tasks. In the workbench press ⇧⌘1 to select an area, ⇧⌘V to paste, or ⌘O to import images, UTF-8 TXT and PDFs. Area capture requires macOS 14 or later and screen recording permission. To enable the system-wide shortcut, choose **⋯ › Island Settings** on the island.
+- **Batch processing** sends one request per text question, file image or PDF page. Select two to four queued images to combine them. Other text operations keep each document together. Preview before starting, or enable automatic processing for new items. Stop, resume, retry failed rows, copy results or export CSV. Work stays in memory until you close the window or export it. The queue holds up to 500 inputs or 160 MiB.
+- **Live Translation and Interview Assistant** use the microphone or system audio after you press Listen. They require local speech recognition for the chosen language. The model receives transcribed text and optional interview context. You can also type a question. Stop listening by pressing Stop, switching tools in the island or closing the window.
+- **Token Usage** tracks local OffAir model requests only. Use the gear to set USD prices per million tokens per model. The panel estimates costs using those rates. Missing data is shown as a dash.
 
 Tools of your own reach the same models through `context.ai`. [docs/AI.md](docs/AI.md) has what is sent, where the keys are, and how to add another service.
 

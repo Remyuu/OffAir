@@ -11,8 +11,6 @@ protocol ContentSurface: AnyObject {
     /// The tool in front.
     var currentTool: OffAirTool? { get }
     var isPinned: Bool { get }
-    /// Whether the place can be hidden from screen sharing. A window of a tool that is declared visible cannot.
-    var canHide: Bool { get }
     var onStatusChange: ((OffAirStatus) -> Void)? { get set }
 
     /// The tool of this place that takes text. The island has several tools: `bringToFront` switches to the one that is meant.

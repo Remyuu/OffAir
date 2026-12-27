@@ -104,8 +104,10 @@ final class NoteTool: NSObject, OffAirTool, TextReceiving {
 
     func menuItems() -> [NSMenuItem] {
         let insert = NSMenuItem(title: Strings.insertFile, action: #selector(chooseFileToInsert), keyEquivalent: "o")
+        insert.image = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)
         insert.target = self
         let save = NSMenuItem(title: Strings.saveAs, action: #selector(saveToFile), keyEquivalent: "s")
+        save.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
         save.target = self
         return [insert, save]
     }

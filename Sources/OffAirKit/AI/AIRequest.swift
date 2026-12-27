@@ -92,12 +92,17 @@ public struct AIFinish: Sendable, Equatable {
     public var model: String?
     public var inputTokens: Int?
     public var outputTokens: Int?
+    public var cacheReadTokens: Int?
+    public var cacheWriteTokens: Int?
 
-    public init(reason: Reason, model: String? = nil, inputTokens: Int? = nil, outputTokens: Int? = nil) {
+    public init(reason: Reason, model: String? = nil, inputTokens: Int? = nil, outputTokens: Int? = nil,
+                cacheReadTokens: Int? = nil, cacheWriteTokens: Int? = nil) {
         self.reason = reason
         self.model = model
         self.inputTokens = inputTokens
         self.outputTokens = outputTokens
+        self.cacheReadTokens = cacheReadTokens
+        self.cacheWriteTokens = cacheWriteTokens
     }
 }
 

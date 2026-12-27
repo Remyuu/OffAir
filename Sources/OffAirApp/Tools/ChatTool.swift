@@ -147,6 +147,7 @@ final class ChatTool: NSObject, OffAirTool {
 
     func menuItems() -> [NSMenuItem] {
         let clear = NSMenuItem(title: Strings.newConversation, action: #selector(clearConversation), keyEquivalent: "k")
+        clear.image = NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil)
         clear.target = self
         return [clear]
     }

@@ -2,8 +2,6 @@ import AppKit
 import OffAir
 
 /// What a tool is given when it is created.
-///
-/// Later versions add to it: access to the screen and to the system's sound.
 public struct ToolContext {
     /// The tool's own settings.
     public let settings: ToolSettings
@@ -11,11 +9,14 @@ public struct ToolContext {
     public let surface: ToolSurface
     /// The models the user has set up, for a tool that declared that it uses one.
     public let ai: ToolAI
+    /// Available to tools declaring screenCapture when the host provides a region picker.
+    public let screen: ScreenRegionSource?
 
-    public init(settings: ToolSettings, surface: ToolSurface, ai: ToolAI = .none) {
+    public init(settings: ToolSettings, surface: ToolSurface, ai: ToolAI = .none, screen: ScreenRegionSource? = nil) {
         self.settings = settings
         self.surface = surface
         self.ai = ai
+        self.screen = screen
     }
 }
 

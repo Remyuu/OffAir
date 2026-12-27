@@ -87,7 +87,8 @@ enum AnswerStream {
     }
 
     /// Sends a request that is answered in one piece and checks that the service accepted it.
-    static func check(provider: String, transport: HTTPTransport, request: URLRequest) async throws {
+    @discardableResult
+    static func check(provider: String, transport: HTTPTransport, request: URLRequest) async throws -> HTTPReply {
         let reply: HTTPReply
         do {
             reply = try await transport.send(request)
@@ -98,6 +99,7 @@ enum AnswerStream {
             let body = (try? await reply.collect(limit: 64 * 1024)) ?? Data()
             throw failure(status: reply.status, body: body, provider: provider)
         }
+        return reply
     }
 
     /// What a status other than 200 means. Both services answer with `{"error": {"message": …}}`.

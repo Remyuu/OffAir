@@ -265,6 +265,91 @@ func claudeAnswerArrivesPieceByPiece(pieceSize: Int) async throws {
 
 // MARK: OpenAI API
 
+@MainActor
+@Test func appUsesOnlyOpenAIAfterAnUpgrade() async throws {
+    let settings = scratchSettings()
+    settings.providerID = AnthropicProvider.providerID
+    settings.setModel("claude-opus-5-6", for: OpenAIProvider.providerID)
+    let secrets = InMemorySecretStore([AnthropicProvider.keyAccount: "old-key"])
+    let transport = ScriptedTransport(openAIStream)
+    let service = AIService(settings: settings)
+    service.addAPIProviders(secrets: secrets, transport: transport)
+    service.select(AnthropicProvider.providerID)
+    #expect(service.providers.map(\.id) == [OpenAIProvider.providerID])
+    #expect(service.current?.model == OpenAIProvider.defaultModel)
+    #expect(await service.current?.status() == .missingKey)
+    await #expect(throws: AIError.missingKey(provider: OpenAIProvider.providerID)) {
+        try await answer(service.respond(question))
+    }
+    #expect(transport.requests.isEmpty)
+
+    try secrets.setSecret("sk-key-for-tests", for: OpenAIProvider.keyAccount)
+    let stream = service.respond(question)
+    settings.setModel("gpt-6-luna", for: OpenAIProvider.providerID)
+    _ = try await answer(stream)
+    _ = try await answer(service.respond(question))
+    let requests = transport.requests
+    try #require(requests.count == 2)
+    #expect(try body(requests[0])["model"] as? String == OpenAIProvider.defaultModel)
+    #expect(try body(requests[1])["model"] as? String == "gpt-6-luna")
+    #expect(requests.allSatisfy { $0.url?.absoluteString == "https://api.openai.com/v1/responses" })
+    #expect(requests.allSatisfy { $0.value(forHTTPHeaderField: "Authorization") == "Bearer sk-key-for-tests" })
+}
+
+@Test func gptMenuMatchesTheRequestAllowlist() throws {
+    let models = OpenAIProvider.suggestedModels
+    #expect(models.first == OpenAIProvider.defaultModel)
+    #expect(Set(models).count == models.count)
+    #expect(models.count >= 15)
+    let url = try #require(URL(string: "https://api.openai.com"))
+    for model in models {
+        #expect(model.hasPrefix("gpt-"))
+        let request = try OpenAIProvider.urlRequest(for: question, model: model, key: "k", baseURL: url)
+        let payload = try body(request)
+        #expect(payload["model"] as? String == model)
+        #expect(payload["stream"] as? Bool == true)
+        #expect((payload["reasoning"] as? [String: String])?["effort"] == "low")
+    }
+    for invalid in ["claude-opus-5-6", "gpt-image-2", "gpt-realtime-2.1", "gpt-invented", "o3", ""] {
+        #expect(throws: AIError.self) {
+            try OpenAIProvider.urlRequest(for: question, model: invalid, key: "k", baseURL: url)
+        }
+    }
+}
+
+@Test func gptKeyCheckIntersectsAllPagesWithTheMenu() async throws {
+    struct PagedTransport: HTTPTransport {
+        func send(_ request: URLRequest) async throws -> HTTPReply {
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-key-for-tests")
+            #expect(request.httpMethod == "GET")
+            #expect(request.httpBody == nil)
+            let page: String
+            switch request.url?.absoluteString {
+            case "https://api.openai.com/v1/models":
+                page = #"{"data":[{"id":"gpt-5.4-mini"},{"id":"gpt-image-2"}],"has_more":true,"last_id":"gpt-image-2"}"#
+            case "https://api.openai.com/v1/models?after=gpt-image-2":
+                page = #"{"data":[{"id":"gpt-5.4-mini"},{"id":"gpt-6.2-sol"},{"id":"o3"}],"has_more":false}"#
+            default: throw AIError.interrupted
+            }
+            return HTTPReply(status: 200, body: Data(page.utf8))
+        }
+    }
+    let secrets = InMemorySecretStore([OpenAIProvider.keyAccount: "sk-key-for-tests"])
+    func provider(_ transport: HTTPTransport) -> OpenAIProvider {
+        OpenAIProvider(secrets: secrets, settings: scratchSettings(), transport: transport)
+    }
+    #expect(try await provider(PagedTransport()).availableModels() == ["gpt-6.2-sol", "gpt-5.4-mini"])
+    #expect(try await provider(ScriptedTransport(#"{"data":[{"id":"gpt-live-1"}]}"#)).availableModels().isEmpty)
+    for bad in ["{}", #"{"data":[],"has_more":true,"last_id":"repeated"}"#] {
+        await #expect(throws: AIError.interrupted) {
+            try await provider(ScriptedTransport(bad)).availableModels()
+        }
+    }
+    await #expect(throws: AIError.rejectedKey(provider: OpenAIProvider.providerID)) {
+        try await provider(ScriptedTransport(status: 401, "{}")).availableModels()
+    }
+}
+
 private let openAIStream = """
 event: response.created
 data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_1","status":"in_progress","model":"gpt-6.3-astra"}}
@@ -439,4 +524,47 @@ func openAIAnswerArrivesPieceByPiece(pieceSize: Int) async throws {
     service.add(AnthropicProvider(secrets: InMemorySecretStore(), settings: service.settings, transport: ScriptedTransport(claudeStream)))
     #expect(service.providers.map(\.id) == ["anthropic-api", "openai-api"])
     #expect(await service.provider(id: "anthropic-api")?.status() == .missingKey)
+}
+
+@MainActor
+@Test func usageLedgerAggregatesTwoProvidersWithoutDoubleCountingCache() throws {
+    var open = OpenAIAnswer()
+    let event: [String: Any] = [
+        "type": "response.completed",
+        "response": ["model": "one", "usage": ["input_tokens": 1000, "output_tokens": 50,
+                                                "input_tokens_details": ["cached_tokens": 600, "cache_write_tokens": 100]]]
+    ]
+    guard case .finished(let first) = try open.consume(event).last else { Issue.record("no finish"); return }
+    var claude = AnthropicAnswer()
+    _ = try claude.consume(["type": "message_start", "message": ["model": "two", "usage": [
+        "input_tokens": 300, "cache_read_input_tokens": 600, "cache_creation_input_tokens": 100]]])
+    _ = try claude.consume(["type": "message_delta", "usage": ["output_tokens": 50]])
+    guard case .finished(let second) = try claude.consume(["type": "message_stop"]).last else { Issue.record("no finish"); return }
+    let suite = "offair-meter-tests-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let ledger = UsageLedger(defaults: defaults)
+    let now = Date()
+    let yesterday = try #require(Calendar.current.date(byAdding: .day, value: -1, to: now))
+    ledger.record(provider: OpenAIProvider.providerID, model: "fallback", at: now, finish: first)
+    ledger.record(provider: AnthropicProvider.providerID, model: "fallback", at: yesterday, finish: second)
+    let today = ledger.report(days: 1, now: now).total
+    #expect(today.requests == 1)
+    #expect(today.total == 1050)
+    #expect(today.input == 300)
+    #expect(today.hitRate == 0.6)
+    #expect(today.cost == nil)
+    for row in ledger.rows { ledger.setRate(.init(input: 1, output: 2, read: 0.5, write: 3), for: row.model) }
+    let persisted = UsageLedger(defaults: defaults)
+    let week = persisted.report(days: 7, now: now)
+    #expect(week.daily.count == 7)
+    #expect(week.total.total == 2100)
+    #expect(week.total.write == 200)
+    #expect(week.total.read == 1200)
+    #expect(week.total.cost == 0.002)
+    #expect(week.total.requests == 2)
+    #expect(week.total.metered == 2)
+    persisted.record(provider: "other", model: "unknown", at: now, finish: nil)
+    #expect(persisted.report(days: nil).total.requests == 3)
+    #expect(persisted.report(days: nil).total.cost == nil)
 }

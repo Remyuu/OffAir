@@ -138,6 +138,8 @@ struct AnthropicAnswer: AnswerParser {
     private var model: String?
     private var inputTokens: Int?
     private var outputTokens: Int?
+    private var cacheRead: Int?
+    private var cacheWrite: Int?
     private var stopReason: String?
     private var refusalCategory: String?
     private(set) var isFinished = false
@@ -150,7 +152,11 @@ struct AnthropicAnswer: AnswerParser {
             // After a fallback this names the model that took over.
             let message = event["message"] as? [String: Any]
             model = message?["model"] as? String
-            inputTokens = (message?["usage"] as? [String: Any])?["input_tokens"] as? Int
+            let usage = message?["usage"] as? [String: Any]
+            inputTokens = usage?["input_tokens"] as? Int
+            outputTokens = usage?["output_tokens"] as? Int
+            cacheRead = usage?["cache_read_input_tokens"] as? Int
+            cacheWrite = usage?["cache_creation_input_tokens"] as? Int
             return []
         case "content_block_delta":
             // Thinking arrives as deltas of its own kind and is not part of the answer.
@@ -163,7 +169,12 @@ struct AnthropicAnswer: AnswerParser {
             if let details = (delta?["stop_details"] ?? event["stop_details"]) as? [String: Any] {
                 refusalCategory = details["category"] as? String
             }
-            if let tokens = (event["usage"] as? [String: Any])?["output_tokens"] as? Int { outputTokens = tokens }
+            if let usage = event["usage"] as? [String: Any] {
+                outputTokens = (usage["output_tokens"] as? Int) ?? outputTokens
+                inputTokens = (usage["input_tokens"] as? Int) ?? inputTokens
+                cacheRead = (usage["cache_read_input_tokens"] as? Int) ?? cacheRead
+                cacheWrite = (usage["cache_creation_input_tokens"] as? Int) ?? cacheWrite
+            }
             return []
         case "message_stop":
             isFinished = true
@@ -173,7 +184,8 @@ struct AnthropicAnswer: AnswerParser {
             case "max_tokens", "model_context_window_exceeded": reason = .lengthLimit
             default: reason = .complete
             }
-            return [.finished(AIFinish(reason: reason, model: model, inputTokens: inputTokens, outputTokens: outputTokens))]
+            return [.finished(AIFinish(reason: reason, model: model, inputTokens: inputTokens, outputTokens: outputTokens,
+                                      cacheReadTokens: cacheRead, cacheWriteTokens: cacheWrite))]
         case "error":
             let error = event["error"] as? [String: Any]
             let message = error?["message"] as? String ?? ""

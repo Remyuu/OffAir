@@ -3,6 +3,7 @@ import OffAir
 import OffAirKit
 
 private extension NSToolbarItem.Identifier {
+    static let workspace = NSToolbarItem.Identifier("offair.workspace")
     static let status = NSToolbarItem.Identifier("offair.status")
     static let pin = NSToolbarItem.Identifier("offair.pin")
     static let more = NSToolbarItem.Identifier("offair.more")
@@ -53,13 +54,31 @@ final class Banner: NSView {
     }
 }
 
-/// One OffAir window: a single tool, with the status pill in its toolbar.
+/// The view and toolbar controls belong to the tool. Moving to another page detaches
+/// them from the window without throwing away edits, navigation or batch results.
+@MainActor
+final class PanePage {
+    let manifest: ToolManifest
+    let tool: OffAirTool
+    lazy var view = tool.makeView()
+    lazy var items = tool.toolbarItems()
+
+    init(_ manifest: ToolManifest, link: HostSurface, ai: AIService, make: (ToolContext) -> OffAirTool) {
+        self.manifest = manifest
+        tool = make(ToolContext(settings: ToolSettings(toolID: manifest.id), surface: link,
+                                ai: ToolAI(service: ai, manifest: manifest),
+                                screen: manifest.needs.contains(.screenCapture) ? RegionPicker() : nil))
+    }
+}
+
+/// One OffAir window. Scripted and independent windows stay on a single page.
 @MainActor
 final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     static let helpURL = URL(string: "https://github.com/Remyuu/OffAir#what-it-does-and-what-it-cannot-do")!
 
-    let manifest: ToolManifest
-    let tool: OffAirTool
+    private(set) var page: PanePage
+    var manifest: ToolManifest { page.manifest }
+    var tool: OffAirTool { page.tool }
     let pane: OffAirWindow
     var onClose: ((PaneController) -> Void)?
     var onStatusChange: ((OffAirStatus) -> Void)?
@@ -68,25 +87,27 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
 
     private(set) var isPinned = false
 
-    var currentTool: OffAirTool? { tool }
-    /// A tool that is declared visible stays visible: its window cannot be hidden from screen sharing.
-    var canHide: Bool { manifest.surface == .hidden }
+    var currentTool: OffAirTool? { suspended ? nil : tool }
 
     /// The text view of a note window and the web view of a web window.
     var textView: OffAirTextView? { (tool as? NoteTool)?.textView }
     var webView: OffAirWebView? { (tool as? WebTool)?.webView }
 
     private let link: HostSurface
+    private let ai: AIService
+    private let navigation: NSView?
     private let root = NSView()
     private let banner = Banner()
     private var bannerHeight: NSLayoutConstraint!
     private let pill = StatusPill()
     private let moreButton = SymbolButton(symbol: "ellipsis", tip: Strings.tipMore)
     /// What the tool puts into the toolbar, in front of the window's own items.
-    private var toolItems: [NSToolbarItem] = []
+    private var toolItems: [NSToolbarItem] { page.items }
     private var pinItem: NSToolbarItem?
     private var popover: NSPopover?
     private var isActive = false
+    private var suspended = false
+    private let disabledLabel = NSTextField(labelWithString: Strings.tr("Disabled in Plugin Store", "已在插件商店停用", "ストアで無効化されています"))
 
     /// - Parameters:
     ///   - type: The tool the window shows.
@@ -97,13 +118,14 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     }
 
     /// A window for a tool that the caller makes, for a tool that takes more than a context.
-    init(manifest: ToolManifest, frame: NSRect, isProtected: Bool = true, ai: AIService? = nil, make: (ToolContext) -> OffAirTool) {
+    init(manifest: ToolManifest, frame: NSRect, isProtected: Bool = true, ai: AIService? = nil,
+         navigation: NSView? = nil, make: (ToolContext) -> OffAirTool) {
         let link = HostSurface(placement: .window)
-        self.manifest = manifest
+        self.ai = ai ?? AIService.shared
+        self.navigation = navigation
         self.link = link
-        pane = OffAirWindow(contentRect: frame, isProtected: isProtected && manifest.surface == .hidden)
-        tool = make(ToolContext(settings: ToolSettings(toolID: manifest.id), surface: link,
-                                ai: ToolAI(service: ai ?? AIService.shared, manifest: manifest)))
+        pane = OffAirWindow(contentRect: frame, isProtected: isProtected)
+        page = PanePage(manifest, link: link, ai: self.ai, make: make)
         super.init()
         link.host = self
 
@@ -114,13 +136,19 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
         window.toolbarStyle = .unifiedCompact
         window.tabbingMode = .disallowed
         // Narrower than this, a tool with a wide toolbar item would see it pushed into the toolbar's overflow menu.
-        window.minSize = manifest.window.minimumSize
+        window.minSize = minimumSize
 
         buildContent()
         pane.contentView = root
+        pane.hidesContentWhileFailing = true
 
-        toolItems = tool.toolbarItems()
-        let toolbar = NSToolbar(identifier: "offair." + manifest.id)
+        let toolbar = NSToolbar(identifier: navigation == nil ? "offair." + manifest.id : "offair.workspace")
+        if navigation != nil || tool is SolveTool || tool is VoiceTool || tool is UsageTool || tool is PluginStoreTool {
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.titlebarAppearsTransparent = true
+            window.backgroundColor = WorkbenchStyle.background
+            toolbar.showsBaselineSeparator = false
+        }
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
@@ -135,7 +163,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
         pane.onClose = { [weak self] in
             guard let self else { return }
             self.popover?.close()
-            if self.isActive {
+            if self.isActive && !self.suspended {
                 self.isActive = false
                 self.tool.deactivate()
             }
@@ -143,19 +171,55 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
         }
         statusChanged(pane.status)
 
-        if !toolItems.isEmpty {
+        if navigation != nil || !toolItems.isEmpty {
             root.postsFrameChangedNotifications = true
-            NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: root, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.fitToolbar() }
-            }
+            NotificationCenter.default.addObserver(self, selector: #selector(fitToolbar), name: NSView.frameDidChangeNotification, object: root)
             fitToolbar()
         }
     }
 
+    private var minimumSize: NSSize {
+        let size = manifest.window.minimumSize
+        guard navigation != nil else { return size }
+        return NSSize(width: max(740, size.width), height: max(550, size.height))
+    }
+
+    func makePage(_ manifest: ToolManifest, make: (ToolContext) -> OffAirTool) -> PanePage {
+        PanePage(manifest, link: link, ai: ai, make: make)
+    }
+
+    /// A page must never inherit an opt-out from protection on a different page.
+    func display(_ next: PanePage) -> Bool {
+        guard navigation != nil, pane.window.attachedSheet == nil else { return false }
+        if page === next { return true }
+        popover?.close()
+        guard pane.setProtected(true) else { return false }
+        let window = pane.window
+        window.makeFirstResponder(nil)
+        if isActive && !suspended { tool.deactivate() }
+        if let toolbar = window.toolbar {
+            for _ in toolItems { toolbar.removeItem(at: 1) }
+        }
+        page.view.removeFromSuperview()
+        page = next
+        suspended = false
+        disabledLabel.isHidden = true
+        window.minSize = minimumSize
+        installPageView()
+        fitToolbar()
+        for (offset, item) in toolItems.enumerated() {
+            window.toolbar?.insertItem(withItemIdentifier: item.itemIdentifier, at: offset + 1)
+        }
+        if isActive { tool.activate() }
+        focusContent()
+        return true
+    }
+
     /// Tells the tool what is left of the toolbar after the status pill and the window's own buttons.
-    private func fitToolbar() {
+    @objc func fitToolbar() {
         guard !toolItems.isEmpty else { return }
-        tool.toolbarWidthChanged(root.bounds.width - pill.intrinsicContentSize.width - 140)
+        let reserved = navigation.map { $0.fittingSize.width + 12 } ?? 0
+        tool.toolbarWidthChanged(root.bounds.width - pill.intrinsicContentSize.width - 140 - reserved)
     }
 
     func show() {
@@ -163,10 +227,27 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
         // A window opened from a script belongs in front even when another app is active.
         pane.window.orderFrontRegardless()
         focusContent()
-        if !isActive {
+        activateTool()
+    }
+
+    func activateTool() {
+        if !isActive && !suspended {
             isActive = true
             tool.activate()
         }
+    }
+
+    /// Preserve in-memory work when a plugin is turned off. It receives no input while suspended.
+    func setEnabled(_ enabled: Bool) {
+        guard suspended == enabled else { return }
+        suspended = !enabled
+        if !enabled {
+            pane.window.makeFirstResponder(nil)
+            tool.deactivate()
+        }
+        page.view.isHidden = suspended
+        disabledLabel.isHidden = enabled
+        if enabled { tool.activate() }
     }
 
     func focusContent() {
@@ -182,16 +263,26 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
         banner.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(banner)
 
-        let content = tool.makeView()
-        content.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(content)
-
+        disabledLabel.isHidden = true
+        disabledLabel.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(disabledLabel)
+        disabledLabel.centerXAnchor.constraint(equalTo: root.centerXAnchor).isActive = true
+        disabledLabel.centerYAnchor.constraint(equalTo: root.centerYAnchor).isActive = true
         bannerHeight = banner.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             banner.topAnchor.constraint(equalTo: root.topAnchor),
             banner.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             banner.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bannerHeight,
+        ])
+        installPageView()
+    }
+
+    private func installPageView() {
+        let content = page.view
+        content.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(content)
+        NSLayoutConstraint.activate([
             content.topAnchor.constraint(equalTo: banner.bottomAnchor),
             content.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: root.trailingAnchor),
@@ -214,8 +305,6 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
 
     func setProtected(_ on: Bool) {
         popover?.close()
-        // A tool that is declared visible stays visible. The switch and the menu command are off for it, so nothing is said here.
-        guard canHide || !on else { return }
         if !pane.setProtected(on) { NSSound.beep() }
     }
 
@@ -256,7 +345,7 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
             return
         }
         let details = StatusDetailsController(status: pane.status)
-        details.canHide = canHide
+        details.isPopover = true
         details.onToggle = { [weak self] on in
             self?.popover?.close()
             // Next turn of the run loop: the popover must be gone before the window under it is replaced.
@@ -282,7 +371,8 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     // MARK: Toolbar
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolItems.map(\.itemIdentifier) + [.flexibleSpace, .status, .pin, .more]
+        let leading: [NSToolbarItem.Identifier] = navigation == nil ? [] : [.workspace]
+        return leading + toolItems.map(\.itemIdentifier) + [.flexibleSpace, .status, .pin, .more]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -292,6 +382,12 @@ final class PaneController: NSObject, ContentSurface, NSToolbarDelegate {
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
         if let item = toolItems.first(where: { $0.itemIdentifier == id }) { return item }
         switch id {
+        case .workspace:
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.view = navigation
+            item.label = Strings.workspace
+            item.visibilityPriority = .high
+            return item
         case .status:
             let item = NSToolbarItem(itemIdentifier: id)
             item.view = pill

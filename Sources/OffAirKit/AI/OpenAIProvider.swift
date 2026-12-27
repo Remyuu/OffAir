@@ -8,8 +8,14 @@ public struct OpenAIProvider: AIProvider {
     /// The name the key is stored under in the `SecretStore`.
     public static let keyAccount = "openai-api-key"
     public static let defaultModel = "gpt-6.3-astra"
-    /// Models the settings offer. Any other model name can be typed in.
-    public static let suggestedModels = ["gpt-6.3-astra"]
+    /// All tools share one choice. Each model accepts images, streams text over Responses
+    /// and supports low reasoning effort for quick answers and translation.
+    public static let modelGroups = [
+        [defaultModel, "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"],
+        ["gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol"],
+        ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.4", "gpt-5.4-mini", "gpt-5.2"],
+    ]
+    public static let suggestedModels = modelGroups.flatMap { $0 }
 
     public let id = OpenAIProvider.providerID
     public let name = "OpenAI API"
@@ -28,7 +34,11 @@ public struct OpenAIProvider: AIProvider {
         self.baseURL = baseURL
     }
 
-    public var model: String { settings.model(for: id) ?? OpenAIProvider.defaultModel }
+    public var model: String {
+        // Older settings accepted arbitrary text. Never forward that text as a model ID.
+        guard let saved = settings.model(for: id), Self.suggestedModels.contains(saved) else { return Self.defaultModel }
+        return saved
+    }
 
     public func status() async -> ProviderStatus {
         do {
@@ -42,15 +52,45 @@ public struct OpenAIProvider: AIProvider {
     }
 
     public func verify() async throws {
-        var request = URLRequest(url: baseURL.appendingPathComponent("v1/models"))
-        request.setValue("Bearer " + (try key()), forHTTPHeaderField: "authorization")
-        try await AnswerStream.check(provider: id, transport: transport, request: request)
+        _ = try await availableModels()
+    }
+
+    /// The explicit key check doubles as a check of the account's model list.
+    /// Ignore unrelated endpoints, snapshots and unknown models, preserving the menu order.
+    public func availableModels() async throws -> [String] {
+        struct Page: Decodable {
+            struct Model: Decodable { let id: String }
+            let data: [Model]
+            let hasMore: Bool?
+            let lastId: String?
+        }
+        let endpoint = baseURL.appendingPathComponent("v1/models")
+        let authorization = "Bearer " + (try key())
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        var url = endpoint
+        var cursors = Set<String>()
+        var listed = Set<String>()
+        while true {
+            try Task.checkCancellation()
+            var request = URLRequest(url: url)
+            request.setValue(authorization, forHTTPHeaderField: "authorization")
+            let reply = try await AnswerStream.check(provider: id, transport: transport, request: request)
+            guard let bytes = try? await reply.collect(limit: 4 << 20),
+                  let page = try? decoder.decode(Page.self, from: bytes) else { throw AIError.interrupted }
+            listed.formUnion(page.data.map(\.id))
+            guard page.hasMore == true else { break }
+            guard let cursor = page.lastId, !cursor.isEmpty, cursors.insert(cursor).inserted else { throw AIError.interrupted }
+            url = endpoint.appending(queryItems: [URLQueryItem(name: "after", value: cursor)])
+        }
+        return Self.suggestedModels.filter(listed.contains)
     }
 
     public func respond(_ request: AIRequest) -> AsyncThrowingStream<AIEvent, Error> {
-        let provider = self
+        // Freeze the choice at submission, before the stream starts on its own task.
+        let selected = model
         return AnswerStream.run(OpenAIAnswer.self, provider: id, transport: transport) {
-            try OpenAIProvider.urlRequest(for: request, model: provider.model, key: try provider.key(), baseURL: provider.baseURL)
+            try Self.urlRequest(for: request, model: selected, key: try key(), baseURL: baseURL)
         }
     }
 
@@ -68,6 +108,7 @@ public struct OpenAIProvider: AIProvider {
     // MARK: The request
 
     static func urlRequest(for request: AIRequest, model: String, key: String, baseURL: URL) throws -> URLRequest {
+        guard suggestedModels.contains(model) else { throw AIError.invalidRequest("Unsupported GPT model.") }
         var body: [String: Any] = [
             "model": model,
             "stream": true,
@@ -144,8 +185,10 @@ struct OpenAIAnswer: AnswerParser {
     private func finish(_ reason: AIFinish.Reason, _ event: [String: Any]) -> AIFinish {
         let response = event["response"] as? [String: Any]
         let usage = response?["usage"] as? [String: Any]
+        let details = usage?["input_tokens_details"] as? [String: Any]
         return AIFinish(reason: reason, model: response?["model"] as? String,
-                        inputTokens: usage?["input_tokens"] as? Int, outputTokens: usage?["output_tokens"] as? Int)
+                        inputTokens: usage?["input_tokens"] as? Int, outputTokens: usage?["output_tokens"] as? Int,
+                        cacheReadTokens: details?["cached_tokens"] as? Int, cacheWriteTokens: details?["cache_write_tokens"] as? Int)
     }
 
     private func failure(code: String?, message: String) -> AIError {

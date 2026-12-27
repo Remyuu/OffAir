@@ -36,6 +36,9 @@ public protocol OffAirTool: AnyObject {
     /// The view that gets the keyboard when the user clicks into the tool or switches to it.
     var preferredFirstResponder: NSView? { get }
 
+    /// Keep the island open while a user-initiated operation is in progress.
+    var keepsIslandOpen: Bool { get }
+
     /// Commands of the tool. The host lists them in its menu while the tool is in front,
     /// and their key equivalents work for as long as it is.
     func menuItems() -> [NSMenuItem]
@@ -50,6 +53,7 @@ public protocol OffAirTool: AnyObject {
 }
 
 public extension OffAirTool {
+    var keepsIslandOpen: Bool { false }
     func activate() {}
     func deactivate() {}
     var preferredFirstResponder: NSView? { nil }
